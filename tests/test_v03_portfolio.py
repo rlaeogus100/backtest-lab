@@ -467,13 +467,48 @@ def test_max_atr_pct_filter_and_weighted_buy_and_hold() -> None:
     assert metrics.avg_cash_ratio_pct > 45.0
 
 
-def test_v04_real_configs_parse() -> None:
+def test_v04_real_configs_parse(tmp_path: Path) -> None:
+    from backtest_lab.portfolio_experiment import write_portfolio_reports
+
     us_suite = load_portfolio_suite(Path("configs/us_v04_portfolio.json"))
     kr_suite = load_portfolio_suite(Path("configs/kr_v04_portfolio.json"))
     assert len(us_suite.tickers) == 15
     assert len(us_suite.benchmarks) == 4
     assert any(bm.weight == pytest.approx(0.4) for bm in us_suite.benchmarks)
+    assert len(us_suite.ai_notes) >= 3
+    assert len(kr_suite.ai_notes) >= 3
     g2 = us_suite.groups[1]
     assert [sc.strategy.max_atr_pct for sc in g2.scenarios] == [None, 0.05, 0.06]
     assert len(kr_suite.tickers) == 20
     assert kr_suite.execution.max_slots == 2
+
+    dummy_result = {
+        "suite": {
+            "name": us_suite.name,
+            "market": us_suite.market,
+            "tickers": ["AAPL"],
+            "regime_benchmark_ticker": "QQQM",
+            "fetch_start": "2024-01-01",
+            "fetch_end": "2024-02-01",
+            "interval": "1d",
+            "periods": [{"name": "p1", "start": "2024-01-02", "end": "2024-02-01"}],
+        },
+        "execution": us_suite.execution.to_dict(),
+        "data_quality": {
+            "AAPL": {
+                "start_date": "2024-01-02",
+                "end_date": "2024-02-01",
+                "total_bars": 20,
+                "missing_rows_dropped": 0,
+                "zero_volume_rows": 0,
+            }
+        },
+        "groups": [],
+        "ai_notes": us_suite.ai_notes,
+        "handoff_prompt": HANDOFF_PROMPT,
+    }
+    md_path, _ = write_portfolio_reports(dummy_result, tmp_path, "ai_notes_check")
+    md_text = md_path.read_text(encoding="utf-8")
+    assert "## AI 분석 안내 (자동매매 컨텍스트용)" in md_text
+    assert us_suite.ai_notes[0] in md_text
+    assert HANDOFF_PROMPT in md_text

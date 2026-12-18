@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,7 @@ class PortfolioSuiteConfig:
     regime_benchmark_ticker: str | None = None
     include_equal_weight_bh: bool = True
     output_stem: str | None = None
+    ai_notes: list[str] = field(default_factory=list)
 
 
 def _fmt_ratio(val: float | None) -> str:
@@ -164,6 +165,7 @@ def load_portfolio_suite(path: Path) -> PortfolioSuiteConfig:
         regime_benchmark_ticker=raw.get("regime_benchmark_ticker"),
         include_equal_weight_bh=bool(raw.get("include_equal_weight_bh", True)),
         output_stem=raw.get("output_stem"),
+        ai_notes=[str(note) for note in raw.get("ai_notes", [])],
     )
 
 
@@ -312,6 +314,7 @@ def run_portfolio_suite(
         "execution": suite.execution.to_dict(),
         "data_quality": data_quality,
         "groups": group_outputs,
+        "ai_notes": list(suite.ai_notes),
         "handoff_prompt": HANDOFF_PROMPT,
     }
 
@@ -440,7 +443,12 @@ def write_portfolio_reports(
             "- 갭 하락 시 손절·트레일링·물타기 모두 시가(`Open`) 체결을 적용했고, "
             "같은 봉 내 손절 우선 보수 가정을 따릅니다.",
             "",
-            "## 다른 대화창 전달용 프롬프트",
+            "## AI 분석 안내 (자동매매 컨텍스트용)",
+            *(
+                [f"- {note}" for note in suite_result.get("ai_notes", [])]
+                if suite_result.get("ai_notes")
+                else []
+            ),
             "```text",
             HANDOFF_PROMPT,
             "```",
