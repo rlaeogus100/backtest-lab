@@ -1,0 +1,26 @@
+{
+  "ticker": "QQQM",
+  "market": "us",
+  "start": "2023-01-01",
+  "end": "2026-12-01",
+  "interval": "1d",
+  "capital": 700,
+  "currency": "USD",
+  "commission_pct": 0.0009,
+  "sell_tax_pct": 0.0,
+  "slippage_pct": 0.0005,
+  "allow_fractional": false,
+  "sort_by": "sharpe_ratio",
+  "grid": {
+    "use_rsi": [true],
+    "use_macd": [true],
+    "use_bb": [false],
+    "macd_mode": ["cross", "trend"],
+    "rsi_oversold": [35, 40],
+    "rsi_overbought": [70],
+    "entry_mode": ["any"],
+    "stop_loss_pct": [0.04, 0.06],
+    "take_profit_pct": [0.08, 0.12],
+    "trailing_stop_pct": [null, 0.05]
+  }
+}

@@ -1,0 +1,14 @@
+services:
+  backtest-lab:
+    build: .
+    image: backtest-lab:latest
+    platform: linux/arm64
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.0"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./reports:/app/reports
+      - ./configs:/app/configs:ro
+    restart: "no"

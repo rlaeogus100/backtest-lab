@@ -1,0 +1,29 @@
+# 환경변수 및 시크릿
+.env
+*.secret
+token-*.json
+
+# 가상환경 및 파이썬 캐시
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# 로그, 임시 데이터, 생성 리포트
+logs/
+data/
+reports/
+*.log
+*.db
+*.sqlite3
+*.tmp
+
+# 빌드 및 린트 캐시
+build/
+dist/
+*.egg-info/
+.ruff_cache/
+.coverage
+htmlcov/

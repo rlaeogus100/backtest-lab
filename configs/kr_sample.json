@@ -1,0 +1,25 @@
+{
+  "ticker": "069500.KS",
+  "market": "kr",
+  "start": "2023-01-01",
+  "end": "2026-12-01",
+  "interval": "1d",
+  "capital": 1000000,
+  "currency": "KRW",
+  "commission_pct": 0.00015,
+  "sell_tax_pct": 0.0,
+  "slippage_pct": 0.0005,
+  "allow_fractional": false,
+  "sort_by": "sharpe_ratio",
+  "grid": {
+    "use_rsi": [true],
+    "use_macd": [false, true],
+    "use_bb": [true],
+    "rsi_oversold": [30, 35],
+    "rsi_overbought": [70],
+    "entry_mode": ["any"],
+    "stop_loss_pct": [0.03, 0.05],
+    "take_profit_pct": [0.06, 0.10],
+    "trailing_stop_pct": [null, 0.04]
+  }
+}
