@@ -13,7 +13,13 @@ from backtest_lab.indicators import compute_rsi, compute_sma
 from backtest_lab.metrics import PerformanceMetrics, compute_metrics
 from backtest_lab.strategy import StrategyConfig, generate_signals
 
-_VALID_OVERLAY_MODES = ("none", "three_gear", "defensive_rotation", "fear_dip")
+_VALID_OVERLAY_MODES = (
+    "none",
+    "three_gear",
+    "defensive_rotation",
+    "fear_dip",
+    "three_gear_fear",
+)
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,7 @@ class RegimeOverlayConfig:
             raise ValueError(f"overlay mode must be one of {_VALID_OVERLAY_MODES}.")
         if self.regime_long_ma < 1 or self.regime_short_ma < 1:
             raise ValueError("regime_long_ma and regime_short_ma must be >= 1.")
-        if self.mode == "three_gear":
+        if self.mode in ("three_gear", "three_gear_fear"):
             if self.regime_short_ma >= self.regime_long_ma:
                 raise ValueError("regime_short_ma must be < regime_long_ma for three_gear.")
             if self.mid_gear_slots < 0:
@@ -84,7 +90,7 @@ class RegimeOverlayConfig:
                 raise ValueError("defensive_max_slots and defensive_ma_period must be >= 1.")
             if len(self.defensive_tickers) < 1:
                 raise ValueError("defensive_tickers must contain at least one ticker.")
-        if self.mode == "fear_dip":
+        if self.mode in ("fear_dip", "three_gear_fear"):
             if not self.fear_ticker or not self.fear_ticker.strip():
                 raise ValueError("fear_ticker must be a non-empty ticker string.")
             if self.fear_rsi_period < 1 or self.fear_exit_ma_period < 1:
@@ -109,7 +115,7 @@ class RegimeOverlayConfig:
             tickers.extend(self.defensive_tickers)
             if self.defensive_fallback_ticker:
                 tickers.append(self.defensive_fallback_ticker)
-        elif self.mode == "fear_dip" and self.fear_ticker:
+        elif self.mode in ("fear_dip", "three_gear_fear") and self.fear_ticker:
             tickers.append(self.fear_ticker)
         return list(dict.fromkeys(tickers))
 
@@ -216,6 +222,14 @@ def run_portfolio_backtest(
 
     cfg = execution or PortfolioExecutionConfig()
     active_overlay = overlay if (overlay is not None and overlay.mode != "none") else None
+    uses_three_gear = active_overlay is not None and active_overlay.mode in (
+        "three_gear",
+        "three_gear_fear",
+    )
+    uses_fear = active_overlay is not None and active_overlay.mode in (
+        "fear_dip",
+        "three_gear_fear",
+    )
     ticker_list = list(data_map.keys())
     master_dates = _build_master_dates(data_map, eval_start, eval_end)
     n_bars = len(master_dates)
@@ -230,7 +244,7 @@ def run_portfolio_backtest(
     if active_overlay is not None:
         if benchmark_df is None or benchmark_df.empty:
             raise ValueError("benchmark_df is required when overlay is active.")
-        if active_overlay.mode == "three_gear" and strategy.use_benchmark_filter:
+        if uses_three_gear and strategy.use_benchmark_filter:
             raise ValueError(
                 "Set strategy.use_benchmark_filter=False when using three_gear overlay."
             )
@@ -319,8 +333,8 @@ def run_portfolio_backtest(
                 .to_numpy(dtype=float)
             )
         if (
-            active_overlay is not None
-            and active_overlay.mode == "fear_dip"
+            uses_fear
+            and active_overlay is not None
             and ticker == active_overlay.fear_ticker
         ):
             fear_rsi = (
@@ -354,7 +368,7 @@ def run_portfolio_backtest(
     skipped_by_mode: dict[str, int] = {"offensive": 0}
     if active_overlay is not None and active_overlay.mode == "defensive_rotation":
         skipped_by_mode["defensive"] = 0
-    elif active_overlay is not None and active_overlay.mode == "fear_dip":
+    elif uses_fear:
         skipped_by_mode["fear"] = 0
     partial_tp_count = 0
     scale_in_count = 0
@@ -544,7 +558,7 @@ def run_portfolio_backtest(
                 trades_by_ticker[ticker] += 1
                 n_def += 1
 
-        if active_overlay is not None and active_overlay.mode == "fear_dip" and pending_fear_buy:
+        if uses_fear and active_overlay is not None and pending_fear_buy:
             ft = active_overlay.fear_ticker
             if ft is not None and ft not in positions and has_bar[ft][i]:
                 entry_budget = free_cash * active_overlay.fear_cash_ratio
@@ -801,7 +815,7 @@ def run_portfolio_backtest(
             if active_overlay is None:
                 off_max_slots = cfg.max_slots
                 allow_off_buy = True
-            elif active_overlay.mode == "three_gear":
+            elif uses_three_gear and active_overlay is not None:
                 if is_risk_on[i]:
                     off_max_slots = cfg.max_slots
                 elif is_above_short[i]:
@@ -857,8 +871,13 @@ def run_portfolio_backtest(
                             pending_sells.append((t, "defensive_rotate"))
                     pending_def_buys = [t for t in target_list if t not in positions]
 
-            if active_overlay is not None and active_overlay.mode == "fear_dip":
+            if uses_fear and active_overlay is not None:
                 ft = active_overlay.fear_ticker
+                fear_gate = (
+                    not is_above_short[i]
+                    if active_overlay.mode == "three_gear_fear"
+                    else not is_risk_on[i]
+                )
                 if ft is not None and ft in positions and positions[ft].mode == "fear":
                     if has_bar[ft][i]:
                         rsi_val = fear_rsi[i]
@@ -868,7 +887,7 @@ def run_portfolio_backtest(
                         ):
                             pending_sells.append((ft, "fear_signal"))
                 elif (
-                    not is_risk_on[i]
+                    fear_gate
                     and ft is not None
                     and ft not in positions
                     and has_bar[ft][i]

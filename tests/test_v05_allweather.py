@@ -335,3 +335,95 @@ def test_v05_config_and_mode_summary_report(tmp_path: Path) -> None:
         ms_sum = sum(v["pnl"] for v in sc["mode_summary"].values())
         equity_diff = sc["metrics"]["final_equity"] - result["execution"]["initial_capital"]
         assert ms_sum == pytest.approx(equity_diff, abs=1e-4)
+
+
+def test_v5_three_gear_fear_combo() -> None:
+    # Part A: In middle gear (MA_short < Close <= MA_long), fear_dip does NOT enter even if RSI<30;
+    # 1 offensive scout enters at ~1/3 budget.
+    bm_mid_closes = [100.0] * 14 + [85.0, 88.0, 89.0, 90.0]
+    bm_mid = _make_ohlcv(bm_mid_closes)
+    eval_start_mid = bm_mid.index[16].strftime("%Y-%m-%d")
+    off_mid = {
+        "T1": _make_ohlcv([20.0 + i * 0.4 for i in range(len(bm_mid_closes))]),
+        "T2": _make_ohlcv([20.0 + i * 0.3 for i in range(len(bm_mid_closes))]),
+    }
+    strat = StrategyConfig(
+        use_ma=True,
+        ma_fast=2,
+        ma_slow=4,
+        ma_mode="close_above",
+        use_rsi=False,
+        use_macd=False,
+        use_indicator_exit=False,
+        stop_loss_pct=0.20,
+        take_profit_pct=None,
+        use_benchmark_filter=False,
+    )
+    exec_cfg = PortfolioExecutionConfig(
+        initial_capital=1500.0,
+        max_slots=3,
+        momentum_period=3,
+        commission_pct=0.0,
+        slippage_pct=0.0,
+    )
+    overlay = RegimeOverlayConfig(
+        mode="three_gear_fear",
+        regime_short_ma=3,
+        regime_long_ma=10,
+        mid_gear_slots=1,
+        fear_ticker="QQQM",
+        fear_rsi_period=14,
+        fear_rsi_entry=30.0,
+        fear_rsi_exit=50.0,
+        fear_exit_ma_period=3,
+        fear_cash_ratio=0.5,
+        fear_stop_loss_pct=0.08,
+    )
+    res_mid = run_portfolio_backtest(
+        off_mid,
+        strat,
+        exec_cfg,
+        benchmark_df=bm_mid,
+        eval_start=eval_start_mid,
+        overlay=overlay,
+        overlay_data_map={"QQQM": bm_mid},
+    )
+    assert all(t.mode == "offensive" for t in res_mid.trades)
+    assert res_mid.mode_summary["fear"]["trades"] == 0
+    assert res_mid.mode_summary["offensive"]["trades"] == 1
+    first_off = res_mid.trades[0]
+    assert first_off.shares * first_off.entry_price <= 550.0
+
+    # Part B: Sharp drop (Close <= MA_short and RSI14 < 30) triggers fear_dip and exits on bounce
+    bm_fear_closes = [100.0] * 16 + [97.0, 96.0, 95.5, 96.5, 99.0, 102.0, 103.0]
+    bm_fear = _make_ohlcv(bm_fear_closes)
+    off_down = {"T1": _make_ohlcv([100.0 - i * 0.5 for i in range(len(bm_fear_closes))])}
+    res_fear = run_portfolio_backtest(
+        off_down,
+        strat,
+        exec_cfg,
+        benchmark_df=bm_fear,
+        overlay=overlay,
+        overlay_data_map={"QQQM": bm_fear},
+    )
+    fear_trades = [t for t in res_fear.trades if t.mode == "fear"]
+    assert len(fear_trades) == 1
+    assert fear_trades[0].exit_reason == "fear_signal"
+    ms_sum = sum(v["pnl"] for v in res_fear.mode_summary.values())
+    assert ms_sum == pytest.approx(res_fear.metrics.final_equity - 1500.0, abs=1e-6)
+
+    # Validation check: three_gear_fear requires use_benchmark_filter=False
+    bad_strat = StrategyConfig(
+        use_ma=True,
+        ma_fast=2,
+        ma_slow=4,
+        ma_mode="close_above",
+        use_rsi=False,
+        use_macd=False,
+        use_benchmark_filter=True,
+    )
+    with pytest.raises(ValueError, match="use_benchmark_filter=False"):
+        run_portfolio_backtest(
+            off_down, bad_strat, exec_cfg, benchmark_df=bm_fear, overlay=overlay,
+            overlay_data_map={"QQQM": bm_fear},
+        )
