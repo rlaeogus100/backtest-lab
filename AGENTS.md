@@ -24,3 +24,4 @@
 - **로컬 Git 커밋 및 원격 푸시**: 작업 단위가 완료되고 테스트가 확인되면 별도 지시 없이도 로컬 `git commit` 후 `git push origin main`까지 정리한다(커밋 메시지는 한국어로 작성, 커밋·푸시 전 `.env` 등 민감 파일 미포함 확인).
 - **AI 협업 커밋 표기**: AI가 작성·수정에 참여한 커밋은 메시지 하단에 빈 줄을 두고 `Co-authored-by: Antigravity <noreply@antigravity.local>` 트레일러를 추가한다.
 - **결과 파일 전달 시 프롬프트 함께 제공**: 사용자가 백테스트 요약 파일(`_summary.md` 등)을 요청하면, 다른 대화창에 바로 붙여넣을 수 있는 참고용 전달 프롬프트(`_summary.md` 하단 포함)를 함께 안내한다.
+- **임시 공유 폴더 자동 복사**: 백테스트 실험을 완료해 `*_summary.md` 리포트를 생성할 때마다 별도 지시가 없어도 생성된 최신 `*_summary.md` 파일만 `/tmp/bt_inbox/`(`mkdir -p /tmp/bt_inbox`)로 복사한다. (`.json` 원본이나 민감 정보는 복사하지 않으며, 원본은 기존 `reports/`에 그대로 유지. `nhplug-auto-trader` 프로젝트 폴더는 기존 원칙대로 절대 직접 읽거나 쓰지 않는다.)
