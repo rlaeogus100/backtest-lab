@@ -1,0 +1,159 @@
+{
+  "name": "US v0.4 소규모 최종 검증 (P4 레짐·ATR14% 상한·노출도 기준선)",
+  "market": "us",
+  "output_stem": "us_v04_portfolio",
+  "regime_benchmark_ticker": "QQQM",
+  "include_equal_weight_bh": true,
+  "benchmarks": [
+    {"label": "SPY B&H (정수)", "ticker": "SPY", "allow_fractional": false},
+    {"label": "QQQM B&H (정수)", "ticker": "QQQM", "allow_fractional": false},
+    {"label": "QQQM 40%+현금 60% (정수)", "ticker": "QQQM", "allow_fractional": false, "weight": 0.4},
+    {"label": "QQQM 40%+현금 60% (이론치, 소수점)", "ticker": "QQQM", "allow_fractional": true, "weight": 0.4}
+  ],
+  "tickers": [
+    "SHOP", "PLTR", "CSCO", "MRVL", "NVDA",
+    "AAPL", "MSFT", "META", "AMZN", "GOOGL",
+    "AMD", "AVGO", "NFLX", "JPM", "XOM"
+  ],
+  "fetch_start": "2021-09-01",
+  "fetch_end": "2026-12-01",
+  "interval": "1d",
+  "execution": {
+    "initial_capital": 1500,
+    "currency": "USD",
+    "max_slots": 3,
+    "momentum_period": 20,
+    "commission_pct": 0.0009,
+    "sell_tax_pct": 0.0,
+    "slippage_pct": 0.0005,
+    "allow_fractional": false,
+    "risk_free_rate": 0.0
+  },
+  "periods": [
+    {"name": "전체(2022~2026)", "start": "2022-01-03", "end": "2026-11-30"},
+    {"name": "2022(하락장)", "start": "2022-01-03", "end": "2022-12-30"},
+    {"name": "2022~2023", "start": "2022-01-03", "end": "2023-12-31"},
+    {"name": "2024~2026", "start": "2024-01-01", "end": "2026-11-30"}
+  ],
+  "groups": [
+    {
+      "name": "검증 1: P4_하이브리드_ATR + QQQM > MA50 레짐 필터 ON vs OFF",
+      "description": "v0.3 실험 A 최고 전략(P4)에 QQQM > MA50 레짐 필터를 적용했을 때 2022 하락장 방어 및 전체 성과 비교",
+      "scenarios": [
+        {
+          "name": "P4_레짐OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50
+        },
+        {
+          "name": "P4_QQQM_MA50_ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        }
+      ]
+    },
+    {
+      "name": "검증 2: P4 + QQQM > MA50 + ATR14% 상한 필터 (OFF vs 5% vs 6%)",
+      "description": "사후 편향 없이 SHOP류 고변동 적자 종목 진입을 걸러내기 위한 ATR14% 상한 비교",
+      "scenarios": [
+        {
+          "name": "P4_레짐ON_ATR상한OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": null, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        },
+        {
+          "name": "P4_레짐ON_ATR상한5%",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.05, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        },
+        {
+          "name": "P4_레짐ON_ATR상한6%",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        }
+      ]
+    },
+    {
+      "name": "검증 3: P2_물타기ON/OFF vs QQQM 40%+현금 60% 정적 보유 비교",
+      "description": "물타기 ON의 노출도 희석(~38%) 효과를 정적 QQQM 40%+현금 60% 기준선과 직접 비교",
+      "scenarios": [
+        {
+          "name": "P2_물타기OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "scale_in_enabled": false
+        },
+        {
+          "name": "P2_물타기ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "scale_in_enabled": true, "initial_entry_ratio": 0.5, "scale_in_drop_pct": 0.02
+        }
+      ]
+    }
+  ]
+}

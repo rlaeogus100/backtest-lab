@@ -45,6 +45,7 @@ class BenchmarkSpec:
     label: str
     ticker: str
     allow_fractional: bool = False
+    weight: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,7 @@ def load_portfolio_suite(path: Path) -> PortfolioSuiteConfig:
             label=str(b["label"]),
             ticker=str(b["ticker"]),
             allow_fractional=bool(b.get("allow_fractional", False)),
+            weight=float(b.get("weight", 1.0)),
         )
         for b in raw.get("benchmarks", [])
     ]
@@ -206,6 +208,7 @@ def run_portfolio_suite(
                 allow_fractional=bm.allow_fractional,
                 risk_free_rate=suite.execution.risk_free_rate,
                 periods_per_year=suite.execution.periods_per_year,
+                invest_ratio=bm.weight,
             )
             period_bms.append(
                 {

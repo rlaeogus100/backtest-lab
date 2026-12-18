@@ -238,24 +238,29 @@ def compute_buy_and_hold(
     allow_fractional: bool = False,
     risk_free_rate: float = 0.0,
     periods_per_year: int = 252,
+    invest_ratio: float = 1.0,
 ) -> tuple[pd.Series, PerformanceMetrics]:
     """Compute a passive Buy & Hold benchmark entering at the first bar's Open."""
     if df.empty:
         raise ValueError("Cannot compute Buy & Hold on empty DataFrame.")
+    if not (0.0 < invest_ratio <= 1.0):
+        raise ValueError("invest_ratio must be in (0, 1].")
 
+    invest_budget = initial_capital * invest_ratio
+    idle_cash = max(0.0, initial_capital - invest_budget)
     first_open = float(df["Open"].iloc[0])
     exec_price = first_open * (1.0 + slippage_pct)
     unit_cost = exec_price * (1.0 + commission_pct)
 
-    if unit_cost <= 0 or initial_capital <= 0:
+    if unit_cost <= 0 or invest_budget <= 0:
         shares = 0.0
     elif allow_fractional:
-        shares = initial_capital / unit_cost
+        shares = invest_budget / unit_cost
     else:
-        shares = float(int(initial_capital // unit_cost))
+        shares = float(int(invest_budget // unit_cost))
 
     buy_cost = shares * (exec_price - first_open) + shares * exec_price * commission_pct
-    cash = max(0.0, initial_capital - shares * unit_cost)
+    cash = idle_cash + max(0.0, invest_budget - shares * unit_cost)
     skipped_buys = 1 if shares == 0.0 else 0
 
     equity_curve = cash + shares * df["Close"].astype(float)

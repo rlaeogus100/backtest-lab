@@ -61,6 +61,7 @@ class StrategyConfig:
     trailing_stop_pct: float | None = None
 
     atr_period: int = 14
+    max_atr_pct: float | None = None
     sl_atr_mult: float | None = None
     tp_atr_mult: float | None = None
     ts_atr_mult: float | None = None
@@ -116,6 +117,8 @@ class StrategyConfig:
             raise ValueError("take_profit_pct must be > 0.")
         if self.atr_period < 1:
             raise ValueError("atr_period must be >= 1.")
+        if self.max_atr_pct is not None and not (0.0 < self.max_atr_pct < 1.0):
+            raise ValueError("max_atr_pct must be between 0 and 1 (exclusive).")
         for mult_name in ("sl_atr_mult", "tp_atr_mult", "ts_atr_mult", "partial_tp_atr_mult"):
             val = getattr(self, mult_name)
             if val is not None and val <= 0.0:
@@ -277,6 +280,7 @@ def generate_signals(
     uses_atr = any(
         val is not None
         for val in (
+            config.max_atr_pct,
             config.sl_atr_mult,
             config.tp_atr_mult,
             config.ts_atr_mult,
@@ -292,6 +296,11 @@ def generate_signals(
         )
 
     entry_signal = _combine_conditions(entry_conditions, config.entry_mode, out.index)
+
+    if config.max_atr_pct is not None:
+        atr_pct = out["ATR"] / close.astype(float).replace(0.0, float("nan"))
+        out["ATR_Pct"] = atr_pct
+        entry_signal = entry_signal & (atr_pct <= config.max_atr_pct).fillna(False).astype(bool)
 
     if config.use_long_ma_filter:
         long_ma_short = compute_sma(close, period=config.long_ma_short_period)

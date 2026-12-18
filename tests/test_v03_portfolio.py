@@ -13,7 +13,7 @@ import pytest
 import backtest_lab.portfolio as portfolio_mod
 from backtest_lab.cli import main
 from backtest_lab.data import MarketData
-from backtest_lab.metrics import compute_metrics
+from backtest_lab.metrics import compute_buy_and_hold, compute_metrics
 from backtest_lab.portfolio import (
     PortfolioExecutionConfig,
     compute_equal_weight_buy_and_hold,
@@ -414,3 +414,66 @@ def test_v03_real_configs_and_portfolio_cli_end_to_end(
     parsed = json.loads(json_path.read_text(encoding="utf-8"))
     assert parsed["handoff_prompt"] == HANDOFF_PROMPT
     assert "AI summary" in capsys.readouterr().out
+
+
+def test_max_atr_pct_filter_and_weighted_buy_and_hold() -> None:
+    dates = pd.date_range("2025-01-01", periods=25, freq="B")
+    # High-volatility asset: 10% daily range -> ATR_Pct ~ 0.10 (> 0.05)
+    volatile_df = pd.DataFrame(
+        {
+            "Open": [100.0] * 25,
+            "High": [105.0] * 25,
+            "Low": [95.0] * 25,
+            "Close": [100.0 + i * 0.2 for i in range(25)],
+            "Volume": [10_000.0] * 25,
+        },
+        index=dates,
+    )
+    cfg_tight = StrategyConfig(
+        use_ma=True,
+        ma_fast=5,
+        ma_slow=10,
+        ma_mode="close_above",
+        use_rsi=False,
+        use_macd=False,
+        max_atr_pct=0.05,
+    )
+    sig_tight = generate_signals(volatile_df, cfg_tight)
+    assert "ATR_Pct" in sig_tight.columns
+    assert not sig_tight["entry_signal"].any()
+
+    cfg_loose = StrategyConfig(
+        use_ma=True,
+        ma_fast=5,
+        ma_slow=10,
+        ma_mode="close_above",
+        use_rsi=False,
+        use_macd=False,
+        max_atr_pct=0.15,
+    )
+    sig_loose = generate_signals(volatile_df, cfg_loose)
+    assert sig_loose["entry_signal"].any()
+
+    # Weighted Buy & Hold (40% invested + 60% cash) on clean +50% rally -> +20% portfolio return
+    rally_df = _make_ohlcv([100.0, 125.0, 150.0])
+    eq, metrics = compute_buy_and_hold(
+        rally_df,
+        initial_capital=1000.0,
+        allow_fractional=True,
+        invest_ratio=0.4,
+    )
+    assert eq.iloc[-1] == pytest.approx(1200.0)
+    assert metrics.total_return_pct == pytest.approx(20.0)
+    assert metrics.avg_cash_ratio_pct > 45.0
+
+
+def test_v04_real_configs_parse() -> None:
+    us_suite = load_portfolio_suite(Path("configs/us_v04_portfolio.json"))
+    kr_suite = load_portfolio_suite(Path("configs/kr_v04_portfolio.json"))
+    assert len(us_suite.tickers) == 15
+    assert len(us_suite.benchmarks) == 4
+    assert any(bm.weight == pytest.approx(0.4) for bm in us_suite.benchmarks)
+    g2 = us_suite.groups[1]
+    assert [sc.strategy.max_atr_pct for sc in g2.scenarios] == [None, 0.05, 0.06]
+    assert len(kr_suite.tickers) == 20
+    assert kr_suite.execution.max_slots == 2
