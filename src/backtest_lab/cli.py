@@ -25,6 +25,12 @@ from backtest_lab.experiment import (
     run_experiment_suite,
     write_experiment_reports,
 )
+from backtest_lab.portfolio_experiment import (
+    format_portfolio_console_summary,
+    load_portfolio_suite,
+    run_portfolio_suite,
+    write_portfolio_reports,
+)
 from backtest_lab.report import (
     format_console_table,
     generate_html_report,
@@ -111,6 +117,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--experiment",
         type=Path,
         help="Path to multi-ticker / multi-period experiment suite JSON file.",
+    )
+    parser.add_argument(
+        "--portfolio",
+        type=Path,
+        help="Path to shared-pool portfolio rotation suite JSON file.",
     )
     parser.add_argument("--ticker", type=str, help="Ticker symbol (e.g. 069500.KS, QQQM).")
     parser.add_argument("--market", choices=["kr", "us"], help="Market preset (kr or us).")
@@ -292,6 +303,28 @@ def main(argv: list[str] | None = None, provider: MarketDataProvider | None = No
             return 1
 
         print(format_experiment_console_summary(suite_result))
+        print(f"\nAI summary  : {md_path} (includes ready-to-paste handoff prompt)")
+        print(f"JSON summary: {json_path}")
+        return 0
+
+    if args.portfolio is not None:
+        try:
+            suite = load_portfolio_suite(args.portfolio)
+            suite_result = run_portfolio_suite(suite, provider=provider)
+            if args.output is not None:
+                out_dir = args.output.parent
+                stem = args.output.stem
+            else:
+                out_dir = Path("reports")
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                base_stem = suite.output_stem or f"portfolio_{suite.market}"
+                stem = f"{base_stem}_{stamp}"
+            md_path, json_path = write_portfolio_reports(suite_result, out_dir, stem)
+        except (ValueError, RuntimeError, json.JSONDecodeError, KeyError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        print(format_portfolio_console_summary(suite_result))
         print(f"\nAI summary  : {md_path} (includes ready-to-paste handoff prompt)")
         print(f"JSON summary: {json_path}")
         return 0

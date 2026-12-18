@@ -1,6 +1,6 @@
 # backtest-lab
 
-API 키나 데이터베이스 없이 공개 시세(`yfinance`)만으로 KR/US 주식·ETF 스윙 전략 아이디어를 빠르게 비교·필터링하고, 수익률과 리스크(MDD·샤프비율·과최적화 징후)를 검증하는 **Stateless 경량 백테스터 & 전략 실험실**입니다. (`v0.2.0`)
+API 키나 데이터베이스 없이 공개 시세(`yfinance`)만으로 KR/US 주식·ETF 스윙 전략 아이디어를 빠르게 비교·필터링하고, 수익률과 리스크(MDD·샤프비율·과최적화 징후)를 검증하는 **Stateless 경량 백테스터 & 전략 실험실**입니다. (`v0.3.0`)
 
 ---
 
@@ -12,6 +12,7 @@ API 키나 데이터베이스 없이 공개 시세(`yfinance`)만으로 KR/US �
 - **보수적 리스크 & 스윙 청산 모델**:
   - 종가 시그널 → **다음 거래일 시가(Next Open)** 체결, 동시 도달 시 **손절 우선**
   - 고정/ATR 동적 손절·익절·트레일링, **부분익절(50%) 후 잔량 트레일링 전환**(1주 보유 시 트레일링만 활성화) + 평단 바닥선, **최대 보유일(`max_hold_days`, 트레일링 중 만기 보류)**, **2차 분할매수(물타기)** 지원
+- **다종목 공유 풀 포트폴리오 순환 (`--portfolio`, v0.3)**: 단일 자본 풀에서 최대 `N`슬롯을 운용하며 20일 모멘텀 상위 순으로 자금 배분(갭 하락 시가 체결, 물타기 슬롯 예산 예약, 0주 스킵 집계, 칼마비율·최대 연속손실·총비용 산출)
 - **멀티티커 · 구간 분리 실험 (`--experiment`)**: 여러 종목과 평가 구간(`2022~2026`, `2022~2023`, `2024~2026`)을 한 번에 비교해 종목 평균 및 상세 내역 산출
 - **성과 및 리포트**: Buy & Hold 기준선 병렬 비교, 총수익률·CAGR·MDD·승률·PF·샤프비율·`Exposure %`·평균 현금 유휴비율·평균 보유일수 산출
   - 사람용 인터랙티브 Plotly **HTML 차트 리포트** (자산곡선, Drawdown, 가격·지표·매매 마커, SL/TP 히트맵)
@@ -39,6 +40,10 @@ python3 -m venv .venv
 # v0.2 멀티티커·구간분리 실험 실행 (US / KR)
 .venv/bin/python -m backtest_lab --experiment configs/us_v02_experiment.json
 .venv/bin/python -m backtest_lab --experiment configs/kr_v02_experiment.json
+
+# v0.3 공유 풀 포트폴리오 순환 실험 실행 (US / KR)
+.venv/bin/python -m backtest_lab --portfolio configs/us_v03_portfolio.json
+.venv/bin/python -m backtest_lab --portfolio configs/kr_v03_portfolio.json
 ```
 
 ### CLI 직접 인자 예시

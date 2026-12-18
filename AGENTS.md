@@ -4,7 +4,7 @@
 새 대화창에서는 대화 전체 히스토리 대신 이 문서(규칙·모듈 맵·표준 명령어)를 기준으로 작업하세요.
 
 ## 1. 실행 환경
-- 경로: `/server_data/backtest-lab` (현재 버전 `v0.2.0`)
+- 경로: `/server_data/backtest-lab` (현재 버전 `v0.3.0`)
 - 원격 저장소: `origin` = `git@github-backtest-lab:rlaeogus100/backtest-lab.git` (비공개 저장소, 전용 Deploy Key `~/.ssh/id_ed25519_backtest_lab` 및 `~/.ssh/config` 별칭 `github-backtest-lab` 사용)
 - 로컬 Git 작성자: `user.name=rlaeogus100`, `user.email=local@backtest-lab.local` (임의 변경 금지)
 - 호스트: OCI Ubuntu ARM64 (`aarch64`, 4코어 / 24GB RAM, Swap `0B`)
@@ -16,6 +16,8 @@
   - `.venv/bin/python -m backtest_lab --config configs/kr_sample.json`
   - `.venv/bin/python -m backtest_lab --experiment configs/us_v02_experiment.json`
   - `.venv/bin/python -m backtest_lab --experiment configs/kr_v02_experiment.json`
+  - `.venv/bin/python -m backtest_lab --portfolio configs/us_v03_portfolio.json`
+  - `.venv/bin/python -m backtest_lab --portfolio configs/kr_v03_portfolio.json`
   - `docker compose run --rm backtest-lab --config configs/us_sample.json`
 
 ## 2. 절대 분리 및 안전 원칙
@@ -24,19 +26,21 @@
 3. **보안**: `.env` 등 민감 파일은 절대 커밋 및 응답/로그에 노출하지 않는다.
 4. **리소스 격리**: Docker 컨테이너 실행 시 실전 봇 보호를 위해 반드시 메모리 제한(`mem_limit` 등)을 설정한다.
 
-## 3. 모듈 맵 (`v0.2.0`)
+## 3. 모듈 맵 (`v0.3.0`)
 | 경로 | 역할 |
 |---|---|
 | `src/backtest_lab/data.py` | `yfinance` 공개 시세 조회, `MarketDataProvider` 프로토콜, 지수 백오프 재시도, MultiIndex/타임존/결측치·거래량0 정규화, 분봉 기간 제한 검증, KR/US 비용 프리셋 |
 | `src/backtest_lab/indicators.py` | 순수 `pandas`/`numpy` 지표 (`SMA`, `ATR(14)`, `RSI`, `MACD`, `Bollinger Bands`, `TA-Lib` 미사용) |
-| `src/backtest_lab/strategy.py` | `StrategyConfig` 및 시그널 생성 (`MA` 추세/교차, `RSI` 임계/구간밴드, `MACD` `cross`/`trend`/`hist_pos`, `BB`, 지표매도 ON/OFF, 지수 필터 `^KS11 > MA20`, 부분익절·트레일링 바닥선·만기·물타기·ATR 배수 설정) |
-| `src/backtest_lab/engine.py` | Next-Open 체결 시뮬레이터, 정수 주수 기본, 부분익절(50%)+트레일링 전환·바닥선, 만기(`max_hold_days`), 2차 물타기, ATR 동적 손절/익절, 구간 슬라이스(`eval_start`/`eval_end`), `grid_search`(`max_combinations` 상한 및 상위 N개 시계열 보관) |
-| `src/backtest_lab/metrics.py` | 수익률, CAGR, MDD, 샤프비율, 승률, PF, `position_id` 단위 포지션 집계, `Exposure %`, 평균 현금 유휴비율, 평균 보유일수, `Buy & Hold` 벤치마크 |
+| `src/backtest_lab/strategy.py` | `StrategyConfig` 및 시그널 생성 (`MA` 추세/교차, `RSI` 임계/구간밴드, `MACD` `cross`/`trend`/`hist_pos`, `BB`, `Close>MA50 & MA20>MA50` 장기추세 필터, 지표매도 ON/OFF·부분익절 전 청산 제한, 지수 필터, 부분익절·트레일링·만기·물타기·ATR 배수) |
+| `src/backtest_lab/engine.py` | 단일 티커 Next-Open 체결 시뮬레이터, 정수 주수 기본, 부분익절(50%)+트레일링·바닥선, 만기(`max_hold_days`), 2차 물타기, ATR 동적 손절/익절, 구간 슬라이스(`eval_start`/`eval_end`), `grid_search` |
+| `src/backtest_lab/portfolio.py` | `v0.3` 다종목 공유 풀 포트폴리오 순환 엔진 (`max_slots`, 20일 모멘텀 우선순위, 갭 하락 `Open` 체결 현실화, 물타기 슬롯 예산 예약, 이론 동일가중 B&H) |
+| `src/backtest_lab/metrics.py` | 수익률, CAGR, MDD, 샤프비율, 칼마비율, 최대 연속 손실, 총 거래비용, 승률, PF, `position_id` 단위 포지션 집계, `Exposure %`, 평균 현금 유휴비율, 평균 보유일수, `Buy & Hold` 벤치마크 |
 | `src/backtest_lab/report.py` | Plotly HTML 차트 리포트, 단일 티커 `_summary.md`/`_summary.json`, 콘솔 요약표, `HANDOFF_PROMPT` |
-| `src/backtest_lab/experiment.py` | 멀티티커·구간분리(`--experiment`) 배치 실행기, 종목 평균·구간별 비교표 및 통합 `_summary.md`/`_summary.json` 생성 |
-| `src/backtest_lab/cli.py` / `__main__.py` | `python -m backtest_lab` CLI (`--config`, `--experiment`, CLI 인자 오버라이드) |
-| `configs/` | `kr_sample.json`, `us_sample.json`, `kr_v02_experiment.json`, `us_v02_experiment.json` |
-| `tests/` | 오프라인 단위 테스트 28개 (`conftest.py` 외 7개 파일 — `yfinance` 미호출·결정론적 검증) |
+| `src/backtest_lab/experiment.py` | 단일 티커 멀티구간(`--experiment`) 배치 실행기 |
+| `src/backtest_lab/portfolio_experiment.py` | 공유 풀 포트폴리오(`--portfolio`) 배치 실행기, 벤치마크 3종·구간별 비교표 및 통합 `_summary.md`/`_summary.json` 생성 |
+| `src/backtest_lab/cli.py` / `__main__.py` | `python -m backtest_lab` CLI (`--config`, `--experiment`, `--portfolio`, CLI 인자 오버라이드) |
+| `configs/` | `kr_sample.json`, `us_sample.json`, `kr_v02_experiment.json`, `us_v02_experiment.json`, `kr_v03_portfolio.json`, `us_v03_portfolio.json` |
+| `tests/` | 오프라인 단위 테스트 (`conftest.py` 외 8개 파일 — `yfinance` 미호출·결정론적 검증) |
 | `Dockerfile` / `docker-compose.yml` | ARM64(`linux/arm64`) non-root 컨테이너 및 `mem_limit: 512m` / `cpus: 1.0` 격리 |
 | `.github/workflows/ci.yml` | GitHub Actions CI (`main` push/PR마다 Python 3.10·3.11에서 `ruff` + `pytest` 실행) |
 

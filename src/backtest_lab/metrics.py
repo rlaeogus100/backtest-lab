@@ -38,6 +38,9 @@ class PerformanceMetrics:
     avg_bars_held: float = 0.0
     partial_tp_count: int = 0
     scale_in_count: int = 0
+    calmar_ratio: float | None = None
+    max_consecutive_losses: int = 0
+    total_cost_amount: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize metrics to a plain dict."""
@@ -54,21 +57,26 @@ def compute_drawdown_series(equity_curve: pd.Series) -> pd.Series:
     return drawdown.fillna(0.0)
 
 
-def _aggregate_positions(trades: Sequence[TradeLike]) -> list[tuple[float, float, int]]:
+def _aggregate_positions(
+    trades: Sequence[TradeLike],
+) -> list[tuple[float, float, int, str, int]]:
     """Group trade legs by position_id (when > 0) so partial exits count as 1 position."""
-    grouped: dict[int, list[TradeLike]] = {}
-    standalone: list[tuple[float, float, int]] = []
+    grouped: dict[int, tuple[int, list[TradeLike]]] = {}
+    standalone: list[tuple[float, float, int, str, int]] = []
 
-    for trade in trades:
+    for idx, trade in enumerate(trades):
         pos_id = int(getattr(trade, "position_id", 0) or 0)
         if pos_id > 0:
-            grouped.setdefault(pos_id, []).append(trade)
+            if pos_id not in grouped:
+                grouped[pos_id] = (idx, [])
+            grouped[pos_id][1].append(trade)
         else:
             bars = int(getattr(trade, "bars_held", 0) or 0)
-            standalone.append((float(trade.pnl), float(trade.return_pct), bars))
+            exit_dt = str(getattr(trade, "exit_date", "") or "")
+            standalone.append((float(trade.pnl), float(trade.return_pct), bars, exit_dt, idx))
 
-    positions: list[tuple[float, float, int]] = []
-    for legs in grouped.values():
+    positions: list[tuple[float, float, int, str, int]] = []
+    for first_idx, legs in grouped.values():
         pos_pnl = sum(float(leg.pnl) for leg in legs)
         total_cost_basis = sum(float(getattr(leg, "cost_basis", 0.0) or 0.0) for leg in legs)
         if total_cost_basis > 0.0:
@@ -76,9 +84,11 @@ def _aggregate_positions(trades: Sequence[TradeLike]) -> list[tuple[float, float
         else:
             pos_ret = sum(float(leg.return_pct) for leg in legs) / len(legs)
         pos_bars = max(int(getattr(leg, "bars_held", 0) or 0) for leg in legs)
-        positions.append((pos_pnl, pos_ret, pos_bars))
+        exit_dt = max(str(getattr(leg, "exit_date", "") or "") for leg in legs)
+        positions.append((pos_pnl, pos_ret, pos_bars, exit_dt, first_idx))
 
     positions.extend(standalone)
+    positions.sort(key=lambda item: (item[3], item[4]))
     return positions
 
 
@@ -92,8 +102,9 @@ def compute_metrics(
     avg_cash_ratio_pct: float = 0.0,
     partial_tp_count: int = 0,
     scale_in_count: int = 0,
+    total_cost_amount: float = 0.0,
 ) -> PerformanceMetrics:
-    """Compute return, drawdown, Sharpe ratio, exposure, and trade statistics."""
+    """Compute return, drawdown, Sharpe, Calmar, exposure, and trade statistics."""
     exposure_pct = max(0.0, 100.0 - float(avg_cash_ratio_pct))
     if equity_curve.empty or initial_capital <= 0:
         return PerformanceMetrics(
@@ -114,6 +125,9 @@ def compute_metrics(
             avg_bars_held=0.0,
             partial_tp_count=partial_tp_count,
             scale_in_count=scale_in_count,
+            calmar_ratio=0.0,
+            max_consecutive_losses=0,
+            total_cost_amount=float(total_cost_amount),
         )
 
     final_equity = float(equity_curve.iloc[-1])
@@ -134,6 +148,13 @@ def compute_metrics(
 
     dd_series = compute_drawdown_series(equity_curve)
     mdd_pct = abs(float(dd_series.min())) if not dd_series.empty else 0.0
+
+    if mdd_pct > 1e-12:
+        calmar_ratio: float | None = float(cagr_pct / mdd_pct)
+    elif cagr_pct > 0.0:
+        calmar_ratio = None
+    else:
+        calmar_ratio = 0.0
 
     returns = equity_curve.astype(float).pct_change().dropna()
     if len(returns) < 2:
@@ -156,6 +177,7 @@ def compute_metrics(
         profit_factor: float | None = 0.0
         avg_trade_return_pct = 0.0
         avg_bars_held = 0.0
+        max_consecutive_losses = 0
     else:
         pnls = [p[0] for p in positions]
         rets = [p[1] for p in positions]
@@ -173,6 +195,16 @@ def compute_metrics(
             profit_factor = gross_profit / gross_loss
         avg_trade_return_pct = sum(rets) / num_trades
         avg_bars_held = sum(bars_list) / num_trades
+
+        max_consecutive_losses = 0
+        cur_streak = 0
+        for p in pnls:
+            if p < 0.0:
+                cur_streak += 1
+                if cur_streak > max_consecutive_losses:
+                    max_consecutive_losses = cur_streak
+            else:
+                cur_streak = 0
 
     return PerformanceMetrics(
         total_return_pct=float(total_return_pct),
@@ -192,6 +224,9 @@ def compute_metrics(
         avg_bars_held=float(avg_bars_held),
         partial_tp_count=partial_tp_count,
         scale_in_count=scale_in_count,
+        calmar_ratio=calmar_ratio,
+        max_consecutive_losses=max_consecutive_losses,
+        total_cost_amount=float(total_cost_amount),
     )
 
 
@@ -219,6 +254,7 @@ def compute_buy_and_hold(
     else:
         shares = float(int(initial_capital // unit_cost))
 
+    buy_cost = shares * (exec_price - first_open) + shares * exec_price * commission_pct
     cash = max(0.0, initial_capital - shares * unit_cost)
     skipped_buys = 1 if shares == 0.0 else 0
 
@@ -234,5 +270,6 @@ def compute_buy_and_hold(
         periods_per_year=periods_per_year,
         skipped_buys=skipped_buys,
         avg_cash_ratio_pct=avg_cash_ratio,
+        total_cost_amount=float(buy_cost),
     )
     return equity_curve, metrics

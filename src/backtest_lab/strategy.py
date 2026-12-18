@@ -36,6 +36,7 @@ class StrategyConfig:
     macd_slow: int = 26
     macd_signal: int = 9
     macd_mode: str = "cross"
+    macd_exit_enabled: bool = True
 
     use_bb: bool = False
     bb_period: int = 20
@@ -49,6 +50,11 @@ class StrategyConfig:
     entry_mode: str = "all"
     exit_mode: str = "any"
     use_indicator_exit: bool = True
+    indicator_exit_only_before_partial: bool = False
+
+    use_long_ma_filter: bool = False
+    long_ma_short_period: int = 20
+    long_ma_period: int = 50
 
     stop_loss_pct: float | None = 0.05
     take_profit_pct: float | None = 0.10
@@ -128,6 +134,15 @@ class StrategyConfig:
             raise ValueError("scale_in_drop_pct must be between 0 and 1 (exclusive).")
         if self.benchmark_ma_period < 1:
             raise ValueError("benchmark_ma_period must be >= 1.")
+        if (
+            self.long_ma_short_period < 1
+            or self.long_ma_period < 1
+            or self.long_ma_short_period >= self.long_ma_period
+        ):
+            raise ValueError(
+                "long_ma_short_period and long_ma_period must be >= 1 "
+                "with long_ma_short_period < long_ma_period."
+            )
 
     @property
     def label(self) -> str:
@@ -231,7 +246,8 @@ def generate_signals(
 
         if config.macd_mode == "hist_pos":
             entry_conditions.append((macd_hist > 0.0).fillna(False).astype(bool))
-            exit_conditions.append((macd_hist < 0.0).fillna(False).astype(bool))
+            if config.macd_exit_enabled:
+                exit_conditions.append((macd_hist < 0.0).fillna(False).astype(bool))
         else:
             above = (macd_line > signal_line).fillna(False).astype(bool)
             below = (macd_line < signal_line).fillna(False).astype(bool)
@@ -239,10 +255,12 @@ def generate_signals(
                 prev_above = above.shift(1, fill_value=False)
                 prev_below = below.shift(1, fill_value=False)
                 entry_conditions.append(above & (~prev_above))
-                exit_conditions.append(below & (~prev_below))
+                if config.macd_exit_enabled:
+                    exit_conditions.append(below & (~prev_below))
             else:
                 entry_conditions.append(above)
-                exit_conditions.append(below)
+                if config.macd_exit_enabled:
+                    exit_conditions.append(below)
 
     if config.use_bb:
         bb_mid, bb_upper, bb_lower = compute_bollinger_bands(
@@ -274,6 +292,15 @@ def generate_signals(
         )
 
     entry_signal = _combine_conditions(entry_conditions, config.entry_mode, out.index)
+
+    if config.use_long_ma_filter:
+        long_ma_short = compute_sma(close, period=config.long_ma_short_period)
+        long_ma = compute_sma(close, period=config.long_ma_period)
+        out["MA_LongShort"] = long_ma_short
+        out["MA_Long"] = long_ma
+        long_ma_ok = ((close > long_ma) & (long_ma_short > long_ma)).fillna(False).astype(bool)
+        out["Long_MA_OK"] = long_ma_ok
+        entry_signal = entry_signal & long_ma_ok
 
     if config.use_benchmark_filter:
         if benchmark_df is None or benchmark_df.empty:

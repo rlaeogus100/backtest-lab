@@ -397,7 +397,11 @@ def run_backtest(
         if i < n_bars - 1:
             if shares == 0.0 and entry_sigs[i]:
                 pending_action = "BUY"
-            elif shares > 0.0 and exit_sigs[i]:
+            elif (
+                shares > 0.0
+                and exit_sigs[i]
+                and not (strategy.indicator_exit_only_before_partial and partial_tp_done)
+            ):
                 pending_action = "SELL"
 
     equity_curve = pd.Series(equity_values, index=dates, name="Equity", dtype=float)

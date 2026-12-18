@@ -1,0 +1,279 @@
+{
+  "name": "US 다종목 공유 풀 포트폴리오 순환 검증 (v0.3)",
+  "market": "us",
+  "output_stem": "us_v03_portfolio",
+  "regime_benchmark_ticker": "QQQM",
+  "include_equal_weight_bh": true,
+  "benchmarks": [
+    {"label": "SPY B&H (정수)", "ticker": "SPY", "allow_fractional": false},
+    {"label": "QQQM B&H (정수)", "ticker": "QQQM", "allow_fractional": false}
+  ],
+  "tickers": [
+    "SHOP", "PLTR", "CSCO", "MRVL", "NVDA",
+    "AAPL", "MSFT", "META", "AMZN", "GOOGL",
+    "AMD", "AVGO", "NFLX", "JPM", "XOM"
+  ],
+  "fetch_start": "2021-09-01",
+  "fetch_end": "2026-12-01",
+  "interval": "1d",
+  "execution": {
+    "initial_capital": 1500,
+    "currency": "USD",
+    "max_slots": 3,
+    "momentum_period": 20,
+    "commission_pct": 0.0009,
+    "sell_tax_pct": 0.0,
+    "slippage_pct": 0.0005,
+    "allow_fractional": false,
+    "risk_free_rate": 0.0
+  },
+  "periods": [
+    {"name": "전체(2022~2026)", "start": "2022-01-03", "end": "2026-11-30"},
+    {"name": "2022(하락장)", "start": "2022-01-03", "end": "2022-12-30"},
+    {"name": "2022~2023", "start": "2022-01-03", "end": "2023-12-31"},
+    {"name": "2024~2026", "start": "2024-01-01", "end": "2026-11-30"}
+  ],
+  "groups": [
+    {
+      "name": "실험 A: 핵심 전략 4종 포트폴리오 비교 (3슬롯, 1회 진입)",
+      "description": "P1(SL-4%) vs P2(SL-5%) vs P3(U3b 순수 추세추종) vs P4(하이브리드 ATR +6% 부분익절 후 1.0xATR 트레일링)",
+      "scenarios": [
+        {
+          "name": "P1_현재실전_SL4%",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.04, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true
+        },
+        {
+          "name": "P2_SL5%",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true
+        },
+        {
+          "name": "P3_추세추종_U3b",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null
+        },
+        {
+          "name": "P4_하이브리드_ATR",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null
+        }
+      ]
+    },
+    {
+      "name": "실험 B-1: 시장 레짐 필터 (QQQM > MA50) ON vs OFF",
+      "description": "P2_SL5% 및 P3_추세추종_U3b에 QQQM > MA50 진입 필터 적용 비교",
+      "scenarios": [
+        {
+          "name": "P2_필터OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50
+        },
+        {
+          "name": "P2_QQQM_MA50_ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        },
+        {
+          "name": "P3_필터OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50
+        },
+        {
+          "name": "P3_QQQM_MA50_ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        }
+      ]
+    },
+    {
+      "name": "실험 B-2: 개별 장기추세 필터 (Close > MA50 & MA20 > MA50) ON vs OFF",
+      "description": "SHOP류 역배열 톱니장 차단을 위한 개별 종목 정배열 필터 비교",
+      "scenarios": [
+        {
+          "name": "P2_장기필터OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "use_long_ma_filter": false
+        },
+        {
+          "name": "P2_장기MA50_ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "use_long_ma_filter": true, "long_ma_short_period": 20, "long_ma_period": 50
+        },
+        {
+          "name": "P3_장기필터OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null,
+          "use_long_ma_filter": false
+        },
+        {
+          "name": "P3_장기MA50_ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null,
+          "use_long_ma_filter": true, "long_ma_short_period": 20, "long_ma_period": 50
+        }
+      ]
+    },
+    {
+      "name": "실험 B-3: 2차 분할매수(물타기) ON vs OFF (P2_SL5% 기준)",
+      "description": "슬롯당 50% 1차 진입 후 -2% 하락 시 50% 추가매수(예산 예약) vs 100% 1회 진입",
+      "scenarios": [
+        {
+          "name": "P2_물타기OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "scale_in_enabled": false
+        },
+        {
+          "name": "P2_물타기ON",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true,
+          "scale_in_enabled": true, "initial_entry_ratio": 0.5, "scale_in_drop_pct": 0.02
+        }
+      ]
+    },
+    {
+      "name": "실험 B-4: 슬롯 수 비교 (3슬롯 $500 vs 2슬롯 $750)",
+      "description": "$1,500 소액 정수 주수에서 슬롯 수에 따른 스킵(0주)과 수익률 차이 비교",
+      "scenarios": [
+        {
+          "name": "P2_3슬롯",
+          "max_slots": 3,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true
+        },
+        {
+          "name": "P2_2슬롯",
+          "max_slots": 2,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_and_cross",
+          "use_rsi": true, "rsi_period": 14, "rsi_oversold": 45, "rsi_overbought": 65, "rsi_mode": "band",
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "hist_pos",
+          "entry_mode": "all", "use_indicator_exit": false,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_stop_pct": 0.02, "trailing_floor_pct": 0.025,
+          "trailing_activate_on_partial": true,
+          "max_hold_days": 7, "pause_max_hold_on_trailing": true
+        },
+        {
+          "name": "P3_3슬롯",
+          "max_slots": 3,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null
+        },
+        {
+          "name": "P3_2슬롯",
+          "max_slots": 2,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "entry_mode": "all", "exit_mode": "any", "use_indicator_exit": true,
+          "stop_loss_pct": 0.05, "take_profit_pct": null,
+          "partial_tp_pct": null, "trailing_stop_pct": null, "max_hold_days": null
+        }
+      ]
+    }
+  ]
+}
