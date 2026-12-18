@@ -9,8 +9,11 @@ import numpy as np
 import pandas as pd
 
 from backtest_lab.engine import _slice_eval_window
+from backtest_lab.indicators import compute_rsi, compute_sma
 from backtest_lab.metrics import PerformanceMetrics, compute_metrics
 from backtest_lab.strategy import StrategyConfig, generate_signals
+
+_VALID_OVERLAY_MODES = ("none", "three_gear", "defensive_rotation", "fear_dip")
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,71 @@ class PortfolioExecutionConfig:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class RegimeOverlayConfig:
+    """Optional regime-aware slot scaling, defensive rotation, or fear-dip overlay."""
+
+    mode: str = "none"
+    regime_long_ma: int = 50
+    regime_short_ma: int = 20
+    mid_gear_slots: int = 1
+    defensive_tickers: tuple[str, ...] = ()
+    defensive_fallback_ticker: str | None = None
+    defensive_max_slots: int = 2
+    defensive_ma_period: int = 50
+    fear_ticker: str | None = None
+    fear_rsi_period: int = 14
+    fear_rsi_entry: float = 30.0
+    fear_rsi_exit: float = 50.0
+    fear_exit_ma_period: int = 20
+    fear_cash_ratio: float = 0.5
+    fear_stop_loss_pct: float = 0.08
+
+    def __post_init__(self) -> None:
+        if self.mode not in _VALID_OVERLAY_MODES:
+            raise ValueError(f"overlay mode must be one of {_VALID_OVERLAY_MODES}.")
+        if self.regime_long_ma < 1 or self.regime_short_ma < 1:
+            raise ValueError("regime_long_ma and regime_short_ma must be >= 1.")
+        if self.mode == "three_gear":
+            if self.regime_short_ma >= self.regime_long_ma:
+                raise ValueError("regime_short_ma must be < regime_long_ma for three_gear.")
+            if self.mid_gear_slots < 0:
+                raise ValueError("mid_gear_slots must be >= 0.")
+        if self.mode == "defensive_rotation":
+            if self.defensive_max_slots < 1 or self.defensive_ma_period < 1:
+                raise ValueError("defensive_max_slots and defensive_ma_period must be >= 1.")
+            if len(self.defensive_tickers) < 1:
+                raise ValueError("defensive_tickers must contain at least one ticker.")
+        if self.mode == "fear_dip":
+            if not self.fear_ticker or not self.fear_ticker.strip():
+                raise ValueError("fear_ticker must be a non-empty ticker string.")
+            if self.fear_rsi_period < 1 or self.fear_exit_ma_period < 1:
+                raise ValueError("fear_rsi_period and fear_exit_ma_period must be >= 1.")
+            if not (0.0 < self.fear_rsi_entry < self.fear_rsi_exit < 100.0):
+                raise ValueError("Require 0 < fear_rsi_entry < fear_rsi_exit < 100.")
+            if not (0.0 < self.fear_cash_ratio <= 1.0):
+                raise ValueError("fear_cash_ratio must be in (0, 1].")
+            if not (0.0 < self.fear_stop_loss_pct < 1.0):
+                raise ValueError("fear_stop_loss_pct must be in (0, 1).")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize overlay configuration to a JSON-friendly dict."""
+        data = asdict(self)
+        data["defensive_tickers"] = list(self.defensive_tickers)
+        return data
+
+    def required_tickers(self) -> list[str]:
+        """Return deduplicated auxiliary tickers required by this overlay mode."""
+        tickers: list[str] = []
+        if self.mode == "defensive_rotation":
+            tickers.extend(self.defensive_tickers)
+            if self.defensive_fallback_ticker:
+                tickers.append(self.defensive_fallback_ticker)
+        elif self.mode == "fear_dip" and self.fear_ticker:
+            tickers.append(self.fear_ticker)
+        return list(dict.fromkeys(tickers))
+
+
 @dataclass
 class OpenPosition:
     """Active single-ticker position inside the shared portfolio."""
@@ -64,6 +132,7 @@ class OpenPosition:
     partial_tp_done: bool = False
     trailing_active: bool = False
     reserved_cash: float = 0.0
+    mode: str = "offensive"
 
 
 @dataclass(frozen=True)
@@ -84,6 +153,7 @@ class PortfolioTrade:
     is_partial: bool = False
     cost_basis: float = 0.0
     cost_amount: float = 0.0
+    mode: str = "offensive"
 
 
 @dataclass
@@ -99,6 +169,7 @@ class PortfolioResult:
     pnl_by_ticker: dict[str, float]
     warnings: list[str] = field(default_factory=list)
     equity_curve: pd.Series | None = None
+    mode_summary: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _format_ts(ts: Any) -> str:
@@ -136,15 +207,44 @@ def run_portfolio_backtest(
     eval_start: str | None = None,
     eval_end: str | None = None,
     keep_series: bool = False,
+    overlay: RegimeOverlayConfig | None = None,
+    overlay_data_map: dict[str, pd.DataFrame] | None = None,
 ) -> PortfolioResult:
     """Run shared-pool portfolio rotation with momentum ranking and gap-realistic fills."""
     if not data_map:
         raise ValueError("data_map must contain at least one ticker DataFrame.")
 
     cfg = execution or PortfolioExecutionConfig()
+    active_overlay = overlay if (overlay is not None and overlay.mode != "none") else None
     ticker_list = list(data_map.keys())
     master_dates = _build_master_dates(data_map, eval_start, eval_end)
     n_bars = len(master_dates)
+
+    overlay_tickers = active_overlay.required_tickers() if active_overlay is not None else []
+    if set(overlay_tickers) & set(ticker_list):
+        overlap = sorted(set(overlay_tickers) & set(ticker_list))
+        raise ValueError(f"Overlay tickers cannot overlap with offensive universe: {overlap}")
+
+    is_risk_on = np.ones(n_bars, dtype=bool)
+    is_above_short = np.ones(n_bars, dtype=bool)
+    if active_overlay is not None:
+        if benchmark_df is None or benchmark_df.empty:
+            raise ValueError("benchmark_df is required when overlay is active.")
+        if active_overlay.mode == "three_gear" and strategy.use_benchmark_filter:
+            raise ValueError(
+                "Set strategy.use_benchmark_filter=False when using three_gear overlay."
+            )
+        if active_overlay.mid_gear_slots > cfg.max_slots:
+            raise ValueError("mid_gear_slots cannot exceed execution.max_slots.")
+
+        bm_close = benchmark_df["Close"].astype(float)
+        bm_ma_long = compute_sma(bm_close, active_overlay.regime_long_ma)
+        bm_ma_short = compute_sma(bm_close, active_overlay.regime_short_ma)
+        bm_close_al = bm_close.reindex(master_dates).ffill()
+        bm_ma_long_al = bm_ma_long.reindex(master_dates).ffill()
+        bm_ma_short_al = bm_ma_short.reindex(master_dates).ffill()
+        is_risk_on = (bm_close_al > bm_ma_long_al).fillna(False).to_numpy(dtype=bool)
+        is_above_short = (bm_close_al > bm_ma_short_al).fillna(False).to_numpy(dtype=bool)
 
     has_bar: dict[str, np.ndarray] = {}
     opens: dict[str, np.ndarray] = {}
@@ -156,6 +256,9 @@ def run_portfolio_backtest(
     exit_sigs: dict[str, np.ndarray] = {}
     prev_atrs: dict[str, np.ndarray] = {}
     moms: dict[str, np.ndarray] = {}
+    def_mas: dict[str, np.ndarray] = {}
+    fear_rsi = np.full(n_bars, np.nan, dtype=float)
+    fear_ma = np.full(n_bars, np.nan, dtype=float)
 
     for ticker, raw_df in data_map.items():
         if raw_df.empty:
@@ -192,18 +295,67 @@ def run_portfolio_backtest(
         )
         moms[ticker] = aligned["Mom"].to_numpy(dtype=float)
 
+    for ticker in overlay_tickers:
+        if overlay_data_map is None or ticker not in overlay_data_map:
+            raise ValueError(f"Missing overlay market data for '{ticker}'.")
+        raw_df = overlay_data_map[ticker]
+        if raw_df.empty:
+            raise ValueError(f"OHLCV DataFrame for overlay ticker '{ticker}' must not be empty.")
+        ov_df = raw_df.copy()
+        ov_close = ov_df["Close"].astype(float)
+        ov_df["Mom"] = ov_close.pct_change(cfg.momentum_period)
+        aligned = ov_df.reindex(master_dates)
+        has_bar[ticker] = aligned["Close"].notna().to_numpy(dtype=bool)
+        opens[ticker] = aligned["Open"].to_numpy(dtype=float)
+        highs[ticker] = aligned["High"].to_numpy(dtype=float)
+        lows[ticker] = aligned["Low"].to_numpy(dtype=float)
+        closes[ticker] = aligned["Close"].to_numpy(dtype=float)
+        mtm_close[ticker] = ov_close.reindex(master_dates).ffill().bfill().to_numpy(dtype=float)
+        moms[ticker] = aligned["Mom"].to_numpy(dtype=float)
+        if active_overlay is not None and active_overlay.mode == "defensive_rotation":
+            def_mas[ticker] = (
+                compute_sma(ov_close, active_overlay.defensive_ma_period)
+                .reindex(master_dates)
+                .to_numpy(dtype=float)
+            )
+        if (
+            active_overlay is not None
+            and active_overlay.mode == "fear_dip"
+            and ticker == active_overlay.fear_ticker
+        ):
+            fear_rsi = (
+                compute_rsi(ov_close, active_overlay.fear_rsi_period)
+                .reindex(master_dates)
+                .to_numpy(dtype=float)
+            )
+            fear_ma = (
+                compute_sma(ov_close, active_overlay.fear_exit_ma_period)
+                .reindex(master_dates)
+                .to_numpy(dtype=float)
+            )
+
     has_trailing = (strategy.trailing_stop_pct is not None) or (strategy.ts_atr_mult is not None)
 
     free_cash = float(cfg.initial_capital)
     positions: dict[str, OpenPosition] = {}
     next_position_id = 0
-    pending_sells: list[str] = []
+    pending_sells: list[tuple[str, str]] = []
     pending_buys: list[tuple[float, str]] = []
+    pending_def_buys: list[str] = []
+    pending_def_target_slots = 0
+    pending_fear_buy = False
+    pending_off_max_slots = cfg.max_slots
 
+    all_tickers = list(dict.fromkeys([*ticker_list, *overlay_tickers]))
     skipped_buys = 0
-    skipped_by_ticker = dict.fromkeys(ticker_list, 0)
-    trades_by_ticker = dict.fromkeys(ticker_list, 0)
-    pnl_by_ticker = dict.fromkeys(ticker_list, 0.0)
+    skipped_by_ticker = dict.fromkeys(all_tickers, 0)
+    trades_by_ticker = dict.fromkeys(all_tickers, 0)
+    pnl_by_ticker = dict.fromkeys(all_tickers, 0.0)
+    skipped_by_mode: dict[str, int] = {"offensive": 0}
+    if active_overlay is not None and active_overlay.mode == "defensive_rotation":
+        skipped_by_mode["defensive"] = 0
+    elif active_overlay is not None and active_overlay.mode == "fear_dip":
+        skipped_by_mode["fear"] = 0
     partial_tp_count = 0
     scale_in_count = 0
     total_cost_amount = 0.0
@@ -261,6 +413,7 @@ def run_portfolio_backtest(
                 is_partial=is_partial,
                 cost_basis=cost_slice,
                 cost_amount=leg_cost_amount,
+                mode=pos.mode,
             )
         )
         pnl_by_ticker[ticker] += pnl
@@ -273,24 +426,25 @@ def run_portfolio_backtest(
 
     for i in range(n_bars):
         # 1. Open executions: pending sells first to free slots and cash
-        for ticker in pending_sells:
+        for ticker, sell_reason in pending_sells:
             if ticker in positions and has_bar[ticker][i]:
                 close_shares(
                     ticker,
                     i,
                     opens[ticker][i],
-                    "signal",
+                    sell_reason,
                     positions[ticker].shares,
                     is_partial=False,
                 )
 
         for _, ticker in pending_buys:
-            if len(positions) >= cfg.max_slots:
+            n_off = sum(1 for p in positions.values() if p.mode == "offensive")
+            if n_off >= pending_off_max_slots:
                 break
             if ticker in positions or not has_bar[ticker][i]:
                 continue
 
-            remaining_empty = cfg.max_slots - len(positions)
+            remaining_empty = max(1, cfg.max_slots - n_off)
             slot_budget = free_cash / remaining_empty
             entry_budget = (
                 slot_budget * strategy.initial_entry_ratio
@@ -305,6 +459,7 @@ def run_portfolio_backtest(
             if qty <= 0.0:
                 skipped_buys += 1
                 skipped_by_ticker[ticker] += 1
+                skipped_by_mode["offensive"] += 1
                 continue
 
             buy_cost = qty * unit_cost
@@ -337,11 +492,99 @@ def run_portfolio_backtest(
                 partial_tp_done=False,
                 trailing_active=has_trailing and not strategy.trailing_activate_on_partial,
                 reserved_cash=reserved,
+                mode="offensive",
             )
             trades_by_ticker[ticker] += 1
 
+        if (
+            active_overlay is not None
+            and active_overlay.mode == "defensive_rotation"
+            and pending_def_buys
+        ):
+            n_def = sum(1 for p in positions.values() if p.mode == "defensive")
+            for ticker in pending_def_buys:
+                if n_def >= pending_def_target_slots:
+                    break
+                if ticker in positions or not has_bar[ticker][i]:
+                    continue
+
+                remaining_def = max(1, pending_def_target_slots - n_def)
+                entry_budget = free_cash / remaining_def
+                raw_open = opens[ticker][i]
+                exec_buy = raw_open * (1.0 + cfg.slippage_pct)
+                unit_cost = exec_buy * (1.0 + cfg.commission_pct)
+                qty = size_qty(entry_budget, unit_cost)
+                if qty <= 0.0:
+                    skipped_buys += 1
+                    skipped_by_ticker[ticker] += 1
+                    skipped_by_mode["defensive"] += 1
+                    continue
+
+                buy_cost = qty * unit_cost
+                buy_slip = qty * (exec_buy - raw_open)
+                buy_comm = qty * exec_buy * cfg.commission_pct
+                total_cost_amount += buy_slip + buy_comm
+                free_cash = max(0.0, free_cash - buy_cost)
+
+                next_position_id += 1
+                positions[ticker] = OpenPosition(
+                    ticker=ticker,
+                    position_id=next_position_id,
+                    shares=qty,
+                    avg_entry_price=exec_buy,
+                    first_entry_price=exec_buy,
+                    entry_date=_format_ts(master_dates[i]),
+                    entry_bar_idx=i,
+                    remaining_cost_basis=buy_cost,
+                    peak_price=exec_buy,
+                    entry_atr=0.0,
+                    trailing_active=False,
+                    mode="defensive",
+                )
+                trades_by_ticker[ticker] += 1
+                n_def += 1
+
+        if active_overlay is not None and active_overlay.mode == "fear_dip" and pending_fear_buy:
+            ft = active_overlay.fear_ticker
+            if ft is not None and ft not in positions and has_bar[ft][i]:
+                entry_budget = free_cash * active_overlay.fear_cash_ratio
+                raw_open = opens[ft][i]
+                exec_buy = raw_open * (1.0 + cfg.slippage_pct)
+                unit_cost = exec_buy * (1.0 + cfg.commission_pct)
+                qty = size_qty(entry_budget, unit_cost)
+                if qty <= 0.0:
+                    skipped_buys += 1
+                    skipped_by_ticker[ft] += 1
+                    skipped_by_mode["fear"] += 1
+                else:
+                    buy_cost = qty * unit_cost
+                    buy_slip = qty * (exec_buy - raw_open)
+                    buy_comm = qty * exec_buy * cfg.commission_pct
+                    total_cost_amount += buy_slip + buy_comm
+                    free_cash = max(0.0, free_cash - buy_cost)
+
+                    next_position_id += 1
+                    positions[ft] = OpenPosition(
+                        ticker=ft,
+                        position_id=next_position_id,
+                        shares=qty,
+                        avg_entry_price=exec_buy,
+                        first_entry_price=exec_buy,
+                        entry_date=_format_ts(master_dates[i]),
+                        entry_bar_idx=i,
+                        remaining_cost_basis=buy_cost,
+                        peak_price=exec_buy,
+                        entry_atr=0.0,
+                        trailing_active=False,
+                        mode="fear",
+                    )
+                    trades_by_ticker[ft] += 1
+
         pending_sells = []
         pending_buys = []
+        pending_def_buys = []
+        pending_def_target_slots = 0
+        pending_fear_buy = False
 
         # 2. Intraday risk, scale-in, and profit exits (conservative stop-first order)
         for ticker in list(positions.keys()):
@@ -351,6 +594,22 @@ def run_portfolio_backtest(
             bar_open = opens[ticker][i]
             bar_high = highs[ticker][i]
             bar_low = lows[ticker][i]
+
+            if pos.mode == "defensive":
+                continue
+            if pos.mode == "fear":
+                assert active_overlay is not None
+                sl_lvl = pos.avg_entry_price * (1.0 - active_overlay.fear_stop_loss_pct)
+                if bar_low <= sl_lvl:
+                    close_shares(
+                        ticker,
+                        i,
+                        min(bar_open, sl_lvl),
+                        "fear_stop_loss",
+                        pos.shares,
+                        is_partial=False,
+                    )
+                continue
 
             stop_candidates: list[tuple[float, str]] = []
             if strategy.sl_atr_mult is not None and pos.entry_atr > 0.0:
@@ -498,6 +757,8 @@ def run_portfolio_backtest(
                 if not has_bar[ticker][i]:
                     continue
                 pos = positions[ticker]
+                if pos.mode != "offensive":
+                    continue
                 bars_held = i - pos.entry_bar_idx + 1
                 if bars_held >= strategy.max_hold_days and not (
                     pos.trailing_active and strategy.pause_max_hold_on_trailing
@@ -531,22 +792,90 @@ def run_portfolio_backtest(
 
         if i < n_bars - 1:
             for ticker, pos in positions.items():
-                if not has_bar[ticker][i] or not exit_sigs[ticker][i]:
+                if pos.mode != "offensive" or not has_bar[ticker][i] or not exit_sigs[ticker][i]:
                     continue
                 if strategy.indicator_exit_only_before_partial and pos.partial_tp_done:
                     continue
-                pending_sells.append(ticker)
+                pending_sells.append((ticker, "signal"))
 
-            buy_candidates: list[tuple[float, str]] = []
-            for ticker in ticker_list:
-                if ticker in positions or not has_bar[ticker][i]:
-                    continue
-                if entry_sigs[ticker][i]:
-                    m_val = moms[ticker][i]
-                    score = float(m_val) if np.isfinite(m_val) else float("-inf")
-                    buy_candidates.append((-score, ticker))
-            buy_candidates.sort()
-            pending_buys = buy_candidates
+            if active_overlay is None:
+                off_max_slots = cfg.max_slots
+                allow_off_buy = True
+            elif active_overlay.mode == "three_gear":
+                if is_risk_on[i]:
+                    off_max_slots = cfg.max_slots
+                elif is_above_short[i]:
+                    off_max_slots = active_overlay.mid_gear_slots
+                else:
+                    off_max_slots = 0
+                allow_off_buy = off_max_slots > 0
+            else:
+                off_max_slots = cfg.max_slots if is_risk_on[i] else 0
+                allow_off_buy = bool(is_risk_on[i])
+
+            pending_off_max_slots = off_max_slots
+            if allow_off_buy:
+                buy_candidates: list[tuple[float, str]] = []
+                for ticker in ticker_list:
+                    if ticker in positions or not has_bar[ticker][i]:
+                        continue
+                    if entry_sigs[ticker][i]:
+                        m_val = moms[ticker][i]
+                        score = float(m_val) if np.isfinite(m_val) else float("-inf")
+                        buy_candidates.append((-score, ticker))
+                buy_candidates.sort()
+                pending_buys = buy_candidates
+
+            if active_overlay is not None and active_overlay.mode == "defensive_rotation":
+                held_def = [t for t, p in positions.items() if p.mode == "defensive"]
+                if is_risk_on[i]:
+                    for t in held_def:
+                        pending_sells.append((t, "regime_exit"))
+                else:
+                    eligible: list[tuple[float, str]] = []
+                    for t in active_overlay.defensive_tickers:
+                        if (
+                            has_bar[t][i]
+                            and np.isfinite(def_mas[t][i])
+                            and closes[t][i] > def_mas[t][i]
+                        ):
+                            m_val = moms[t][i]
+                            score = float(m_val) if np.isfinite(m_val) else float("-inf")
+                            eligible.append((-score, t))
+                    eligible.sort()
+                    target_list = [t for _, t in eligible[: active_overlay.defensive_max_slots]]
+                    fb = active_overlay.defensive_fallback_ticker
+                    if not target_list and fb is not None and has_bar[fb][i]:
+                        target_list = [fb]
+                        pending_def_target_slots = 1
+                    else:
+                        pending_def_target_slots = active_overlay.defensive_max_slots
+
+                    target_set = set(target_list)
+                    for t in held_def:
+                        if t not in target_set:
+                            pending_sells.append((t, "defensive_rotate"))
+                    pending_def_buys = [t for t in target_list if t not in positions]
+
+            if active_overlay is not None and active_overlay.mode == "fear_dip":
+                ft = active_overlay.fear_ticker
+                if ft is not None and ft in positions and positions[ft].mode == "fear":
+                    if has_bar[ft][i]:
+                        rsi_val = fear_rsi[i]
+                        ma_val = fear_ma[i]
+                        if (np.isfinite(rsi_val) and rsi_val > active_overlay.fear_rsi_exit) or (
+                            np.isfinite(ma_val) and closes[ft][i] > ma_val
+                        ):
+                            pending_sells.append((ft, "fear_signal"))
+                elif (
+                    not is_risk_on[i]
+                    and ft is not None
+                    and ft not in positions
+                    and has_bar[ft][i]
+                ):
+                    rsi_val = fear_rsi[i]
+                    if np.isfinite(rsi_val) and rsi_val < active_overlay.fear_rsi_entry:
+                        pending_fear_buy = True
 
     equity_curve = pd.Series(equity_values, index=master_dates, name="Equity", dtype=float)
     avg_cash_ratio = sum(cash_ratios) / len(cash_ratios) if cash_ratios else 100.0
@@ -577,6 +906,27 @@ def run_portfolio_backtest(
             f"{skipped_buys} buy signal(s) skipped due to insufficient slot budget for 1 share."
         )
 
+    grouped_modes: dict[int, tuple[str, float]] = {}
+    for t in trades:
+        if t.position_id not in grouped_modes:
+            grouped_modes[t.position_id] = (t.mode, float(t.pnl))
+        else:
+            prev_mode, prev_pnl = grouped_modes[t.position_id]
+            grouped_modes[t.position_id] = (prev_mode, prev_pnl + float(t.pnl))
+
+    mode_summary: dict[str, dict[str, Any]] = {}
+    for m_name, skip_cnt in skipped_by_mode.items():
+        mode_pnls = [pos_pnl for _, (m, pos_pnl) in grouped_modes.items() if m == m_name]
+        pnl_total = float(sum(mode_pnls))
+        mode_summary[m_name] = {
+            "trades": len(mode_pnls),
+            "winning_trades": sum(1 for x in mode_pnls if x > 0.0),
+            "losing_trades": sum(1 for x in mode_pnls if x <= 0.0),
+            "pnl": pnl_total,
+            "pnl_pct_of_capital": (pnl_total / cfg.initial_capital) * 100.0,
+            "skipped": int(skip_cnt),
+        }
+
     return PortfolioResult(
         strategy=strategy,
         execution=cfg,
@@ -587,6 +937,7 @@ def run_portfolio_backtest(
         pnl_by_ticker=pnl_by_ticker,
         warnings=warnings,
         equity_curve=equity_curve if keep_series else None,
+        mode_summary=mode_summary,
     )
 
 

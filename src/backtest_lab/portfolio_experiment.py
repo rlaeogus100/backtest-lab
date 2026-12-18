@@ -13,6 +13,7 @@ from backtest_lab.experiment import PeriodWindow
 from backtest_lab.metrics import compute_buy_and_hold
 from backtest_lab.portfolio import (
     PortfolioExecutionConfig,
+    RegimeOverlayConfig,
     compute_equal_weight_buy_and_hold,
     run_portfolio_backtest,
 )
@@ -22,11 +23,12 @@ from backtest_lab.strategy import StrategyConfig
 
 @dataclass(frozen=True)
 class PortfolioScenario:
-    """Single portfolio scenario with optional max_slots override."""
+    """Single portfolio scenario with optional max_slots and regime overlay."""
 
     name: str
     strategy: StrategyConfig
     max_slots: int | None = None
+    overlay: RegimeOverlayConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,12 @@ def _fmt_cost(amount: float, currency: str) -> str:
     return f"${amount:,.2f}"
 
 
+def _fmt_pnl(pnl: float, currency: str) -> str:
+    if currency.upper() == "KRW":
+        return f"{pnl:+,.0f}"
+    return f"{pnl:+.2f}"
+
+
 def load_portfolio_suite(path: Path) -> PortfolioSuiteConfig:
     """Load and validate a portfolio rotation suite JSON file."""
     if not path.exists():
@@ -117,12 +125,22 @@ def load_portfolio_suite(path: Path) -> PortfolioSuiteConfig:
         for sc in grp.get("scenarios", []):
             sc_copy = dict(sc)
             max_slots_override = sc_copy.pop("max_slots", None)
+            ov_raw = sc_copy.pop("overlay", None)
+            overlay_cfg: RegimeOverlayConfig | None = None
+            if ov_raw is not None:
+                ov_copy = dict(ov_raw)
+                if "defensive_tickers" in ov_copy and ov_copy["defensive_tickers"] is not None:
+                    ov_copy["defensive_tickers"] = tuple(
+                        str(t) for t in ov_copy["defensive_tickers"]
+                    )
+                overlay_cfg = RegimeOverlayConfig(**ov_copy)
             strat = StrategyConfig(**sc_copy)
             scenarios.append(
                 PortfolioScenario(
                     name=strat.label,
                     strategy=strat,
                     max_slots=int(max_slots_override) if max_slots_override is not None else None,
+                    overlay=overlay_cfg,
                 )
             )
         if not scenarios:
@@ -182,6 +200,12 @@ def run_portfolio_suite(
             unique_tickers.append(bm.ticker)
     if suite.regime_benchmark_ticker and suite.regime_benchmark_ticker not in unique_tickers:
         unique_tickers.append(suite.regime_benchmark_ticker)
+    for group in suite.groups:
+        for scenario in group.scenarios:
+            if scenario.overlay is not None:
+                for ov_ticker in scenario.overlay.required_tickers():
+                    if ov_ticker not in unique_tickers:
+                        unique_tickers.append(ov_ticker)
 
     datasets: dict[str, MarketData] = {}
     for ticker in unique_tickers:
@@ -253,6 +277,11 @@ def run_portfolio_suite(
                     if scenario.max_slots is not None
                     else suite.execution
                 )
+                ov_map = (
+                    {t: datasets[t].df for t in scenario.overlay.required_tickers()}
+                    if scenario.overlay is not None
+                    else None
+                )
                 res = run_portfolio_backtest(
                     data_map=universe_data_map,
                     strategy=scenario.strategy,
@@ -261,13 +290,17 @@ def run_portfolio_suite(
                     eval_start=period.start,
                     eval_end=period.end,
                     keep_series=False,
+                    overlay=scenario.overlay,
+                    overlay_data_map=ov_map,
                 )
                 scenario_rows.append(
                     {
                         "name": scenario.name,
                         "max_slots": run_exec.max_slots,
                         "config": scenario.strategy.to_dict(),
+                        "overlay": scenario.overlay.to_dict() if scenario.overlay else None,
                         "metrics": res.metrics.to_dict(),
+                        "mode_summary": res.mode_summary,
                         "skipped_by_ticker": res.skipped_by_ticker,
                         "trades_by_ticker": res.trades_by_ticker,
                         "pnl_by_ticker": res.pnl_by_ticker,
@@ -309,6 +342,7 @@ def run_portfolio_suite(
             "fetch_start": suite.fetch_start,
             "fetch_end": suite.fetch_end,
             "interval": suite.interval,
+            "auto_adjust": bool(getattr(active_provider, "auto_adjust", True)),
             "periods": [{"name": p.name, "start": p.start, "end": p.end} for p in suite.periods],
         },
         "execution": suite.execution.to_dict(),
@@ -358,6 +392,8 @@ def write_portfolio_reports(
         f"전일 종가 기준 {ex['momentum_period']}일 모멘텀 상위 순",
         f"- **비용 가정**: 수수료 {ex['commission_pct']*100:.3f}%, "
         f"매도세 {ex['sell_tax_pct']*100:.3f}%, 슬리피지 {ex['slippage_pct']*100:.3f}%",
+        f"- **배당·분할 수정주가(`auto_adjust`)**: "
+        f"{'사용 (True)' if s_info.get('auto_adjust', True) else '미사용 (False)'}",
         "",
         "## 2. 데이터 품질",
         "",
@@ -407,6 +443,61 @@ def write_portfolio_reports(
                     f"{_fmt_cost(m['total_cost_amount'], currency)} | {m['skipped_buys']} |"
                 )
 
+            if any(
+                any(k != "offensive" for k in sc.get("mode_summary", {}))
+                for sc in p_block["scenarios"]
+            ):
+                lines.extend(
+                    [
+                        "",
+                        f"#### 모드별 거래수 · 손익 기여도 · 스킵 ({p['name']})",
+                        "",
+                        "| 전략 | 공격 거래(승/패) | 공격 손익(기여%) | 공격 스킵 | "
+                        "방어/공포 모드 | 방어/공포 거래(승/패) | 방어/공포 손익(기여%) | "
+                        "방어/공포 스킵 |",
+                        "|---|---|---:|---:|---|---|---:|---:|",
+                    ]
+                )
+                for sc in p_block["scenarios"]:
+                    ms = sc.get("mode_summary", {})
+                    off = ms.get("offensive", {})
+                    off_trd = (
+                        f"{off.get('trades', 0)}건"
+                        f"({off.get('winning_trades', 0)}/{off.get('losing_trades', 0)})"
+                    )
+                    off_pnl = (
+                        f"{_fmt_pnl(float(off.get('pnl', 0.0)), currency)} "
+                        f"({float(off.get('pnl_pct_of_capital', 0.0)):+.2f}%)"
+                    )
+                    off_skip = f"{off.get('skipped', 0)}"
+
+                    if "defensive" in ms:
+                        aux_key = "defensive"
+                    elif "fear" in ms:
+                        aux_key = "fear"
+                    else:
+                        aux_key = ""
+
+                    if aux_key:
+                        aux = ms[aux_key]
+                        aux_label = "방어로테이션" if aux_key == "defensive" else "공포과매도"
+                        aux_trd = (
+                            f"{aux.get('trades', 0)}건"
+                            f"({aux.get('winning_trades', 0)}/{aux.get('losing_trades', 0)})"
+                        )
+                        aux_pnl = (
+                            f"{_fmt_pnl(float(aux.get('pnl', 0.0)), currency)} "
+                            f"({float(aux.get('pnl_pct_of_capital', 0.0)):+.2f}%)"
+                        )
+                        aux_skip = f"{aux.get('skipped', 0)}"
+                    else:
+                        aux_label, aux_trd, aux_pnl, aux_skip = "-", "-", "-", "-"
+
+                    lines.append(
+                        f"| `{sc['name']}` | {off_trd} | {off_pnl} | {off_skip} | "
+                        f"{aux_label} | {aux_trd} | {aux_pnl} | {aux_skip} |"
+                    )
+
             lines.extend(
                 [
                     "",
@@ -425,7 +516,7 @@ def write_portfolio_reports(
                 skip_txt = ", ".join(skips) if skips else "없음"
                 active_tickers = [
                     f"{t}({sc['trades_by_ticker'][t]}건, {sc['pnl_by_ticker'][t]:+.1f})"
-                    for t in s_info["tickers"]
+                    for t in sc["trades_by_ticker"]
                     if sc["trades_by_ticker"].get(t, 0) > 0
                 ]
                 act_txt = ", ".join(active_tickers) if active_tickers else "체결 없음"

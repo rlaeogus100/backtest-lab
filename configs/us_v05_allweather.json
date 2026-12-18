@@ -1,0 +1,152 @@
+{
+  "name": "US v0.5 사계절 봇(All-Weather) 검증 (V1~V4 + P4_레짐OFF)",
+  "market": "us",
+  "output_stem": "us_v05_allweather",
+  "ai_notes": [
+    "[읽기 규칙] 이 리포트는 /tmp/bt_inbox/ 에 전달된 읽기 전용 요약입니다. /server_data/backtest-lab 폴더를 직접 열지 말고, 바로 실전 코드·설정을 수정하지도 마세요.",
+    "[시뮬레이션 전제] 2022-01-03~2026-11-30 일봉(Next-Open 체결), 초기자본 1,500 USD(정수 주수), 최대 3슬롯, 전일 종가 20일 모멘텀 상위 우선(0주 스킵 시 슬롯 미점유), 갭 하락 시 SL/트레일링/손절 모두 Open 체결, 수수료 0.090% + 슬리피지 0.050% 적용.",
+    "[공격 전략 공통] v0.4에서 선정된 P4_하이브리드_ATR(Close>MA20 & MACD>Signal, SL=1.5*ATR14, +6% 50% 부분익절 후 1.0*ATR14 트레일링, 부분익절 전 Close<MA20 청산) + ATR14%<=6%(max_atr_pct=0.06) 고정, 15종목 유니버스 사용.",
+    "[SGOV 배당 반영 검증] YFinanceProvider 기본값 auto_adjust=True를 사용합니다. 실측 검증(2022-01-03~2026-11-30): SGOV auto_adjust=True Close 82.8593->100.3870(+21.15%) vs auto_adjust=False 100.0200->100.7100(+0.69%)로 분배금(이자) 수익이 주가에 정상 재투자·반영됨을 확인했습니다.",
+    "[모드별 구현 전제] V2(3단기어)의 MA20<QQQM<=MA50 구간 정찰병 1슬롯은 전체 현금 몰빵이 아닌 기존 3슬롯 기준 1슬롯 예산(가용현금/(3-보유공격수))만 사용합니다. V3(방어자산로테이션)는 QQQM<=MA50 구간에서 매일 종가 기준 상위 2종목(XLE/XLP/XLV/IAUM/SGOV 중 Close>MA50) 이탈 시 다음 시가 교체(조건부족 시 SGOV 주차)하므로 잦은 교체 시 수수료·거래수가 증가할 수 있습니다. V4(공포줍기)는 QQQM<=MA50 & RSI14<30에서 가용현금 50%로 1회 진입 후 RSI14>50 또는 Close>MA20 또는 SL -8.0%로 청산합니다.",
+    "[분석 요청] (1) 하락장(2022)과 반등·상승장(2023~2026)에서 V1(현금대기) vs V2(3단기어) vs V3(방어자산로테이션) vs V4(공포줍기) vs P4_레짐OFF 대비 위험조정수익(샤프/칼마/MDD)과 비용·세금·스킵 트레이드오프, (2) 각 모드의 공격 vs 방어/공포 손익 기여도 실효성, (3) 실전 봇 적용 후보 1가지를 선정해 장단점을 정리해 주세요."
+  ],
+  "regime_benchmark_ticker": "QQQM",
+  "include_equal_weight_bh": true,
+  "benchmarks": [
+    {"label": "SPY B&H (정수)", "ticker": "SPY", "allow_fractional": false},
+    {"label": "QQQM B&H (정수)", "ticker": "QQQM", "allow_fractional": false}
+  ],
+  "tickers": [
+    "SHOP", "PLTR", "CSCO", "MRVL", "NVDA",
+    "AAPL", "MSFT", "META", "AMZN", "GOOGL",
+    "AMD", "AVGO", "NFLX", "JPM", "XOM"
+  ],
+  "fetch_start": "2021-09-01",
+  "fetch_end": "2026-12-01",
+  "interval": "1d",
+  "execution": {
+    "initial_capital": 1500,
+    "currency": "USD",
+    "max_slots": 3,
+    "momentum_period": 20,
+    "commission_pct": 0.0009,
+    "sell_tax_pct": 0.0,
+    "slippage_pct": 0.0005,
+    "allow_fractional": false,
+    "risk_free_rate": 0.0
+  },
+  "periods": [
+    {"name": "전체(2022~2026)", "start": "2022-01-03", "end": "2026-11-30"},
+    {"name": "2022(하락장)", "start": "2022-01-03", "end": "2022-12-30"},
+    {"name": "2022~2023", "start": "2022-01-03", "end": "2023-12-31"},
+    {"name": "2024~2026", "start": "2024-01-01", "end": "2026-11-30"}
+  ],
+  "groups": [
+    {
+      "name": "US 사계절 봇 4모드 + P4_레짐OFF 비교",
+      "description": "공통 공격 전략(P4_하이브리드_ATR + ATR14%<=6%) 위에서 하락장·전환기 대응 모드 V1~V4 비교",
+      "scenarios": [
+        {
+          "name": "P4_레짐OFF",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50
+        },
+        {
+          "name": "V1_현금대기",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50
+        },
+        {
+          "name": "V2_3단기어",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "three_gear",
+            "regime_short_ma": 20,
+            "regime_long_ma": 50,
+            "mid_gear_slots": 1
+          }
+        },
+        {
+          "name": "V3_방어자산로테이션",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "defensive_rotation",
+            "regime_long_ma": 50,
+            "defensive_tickers": ["XLE", "XLP", "XLV", "IAUM", "SGOV"],
+            "defensive_fallback_ticker": "SGOV",
+            "defensive_max_slots": 2,
+            "defensive_ma_period": 50
+          }
+        },
+        {
+          "name": "V4_공포장_과매도줍기",
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "use_benchmark_filter": true, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "fear_dip",
+            "regime_long_ma": 50,
+            "fear_ticker": "QQQM",
+            "fear_rsi_period": 14,
+            "fear_rsi_entry": 30.0,
+            "fear_rsi_exit": 50.0,
+            "fear_exit_ma_period": 20,
+            "fear_cash_ratio": 0.5,
+            "fear_stop_loss_pct": 0.08
+          }
+        }
+      ]
+    }
+  ]
+}
