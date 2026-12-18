@@ -1,16 +1,22 @@
 # AGENTS.md — backtest-lab 작업 가이드
 
-이 프로젝트는 OCI Ubuntu(`/server_data/backtest-lab`)에서 동작하는 **공개 시세 기반 백테스터 & 전략 실험실**입니다. (포트폴리오·학습용, Stateless·공개 데이터 전용)
+이 프로젝트는 OCI Ubuntu(`/server_data/backtest-lab`)에서 동작하는 **공개 시세 기반 백테스터 & 전략 실험실**입니다. (포트폴리오·학습용, Stateless·공개 데이터 전용)  
+새 대화창에서는 대화 전체 히스토리 대신 이 문서(규칙·모듈 맵·표준 명령어)를 기준으로 작업하세요.
 
 ## 1. 실행 환경
-- 경로: `/server_data/backtest-lab`
-- 원격 저장소: `git@github.com:rlaeogus100/backtest-lab.git`
+- 경로: `/server_data/backtest-lab` (현재 버전 `v0.2.0`)
+- 원격 저장소: `origin` = `git@github-backtest-lab:rlaeogus100/backtest-lab.git` (비공개 저장소, 전용 Deploy Key `~/.ssh/id_ed25519_backtest_lab` 및 `~/.ssh/config` 별칭 `github-backtest-lab` 사용)
+- 로컬 Git 작성자: `user.name=rlaeogus100`, `user.email=local@backtest-lab.local` (임의 변경 금지)
 - 호스트: OCI Ubuntu ARM64 (`aarch64`, 4코어 / 24GB RAM, Swap `0B`)
-- 런타임: Python 3.10+ (`.venv`) / Docker (`linux/arm64`, `mem_limit: 512m`)
+- 런타임: Python `3.10.12` (`.venv`, `requires-python = ">=3.10"`) / Docker (`python:3.11-slim`, `linux/arm64`, `mem_limit: 512m`)
 - 표준 검증 · 실행 명령어:
   - `.venv/bin/ruff check src tests`
   - `.venv/bin/pytest -v`
   - `.venv/bin/python -m backtest_lab --config configs/us_sample.json`
+  - `.venv/bin/python -m backtest_lab --config configs/kr_sample.json`
+  - `.venv/bin/python -m backtest_lab --experiment configs/us_v02_experiment.json`
+  - `.venv/bin/python -m backtest_lab --experiment configs/kr_v02_experiment.json`
+  - `docker compose run --rm backtest-lab --config configs/us_sample.json`
 
 ## 2. 절대 분리 및 안전 원칙
 1. **실전 자동매매 봇과 완전 분리**: 같은 서버의 `/server_data/nhplug-auto-trader` (코드, `nhplug-bot.service`, `.env`, `data/trading_history.db`, `venv`)를 **절대 읽거나 수정·연동·참조하지 않는다.**
@@ -18,7 +24,40 @@
 3. **보안**: `.env` 등 민감 파일은 절대 커밋 및 응답/로그에 노출하지 않는다.
 4. **리소스 격리**: Docker 컨테이너 실행 시 실전 봇 보호를 위해 반드시 메모리 제한(`mem_limit` 등)을 설정한다.
 
-## 3. 사용자 협업 원칙
+## 3. 모듈 맵 (`v0.2.0`)
+| 경로 | 역할 |
+|---|---|
+| `src/backtest_lab/data.py` | `yfinance` 공개 시세 조회, `MarketDataProvider` 프로토콜, 지수 백오프 재시도, MultiIndex/타임존/결측치·거래량0 정규화, 분봉 기간 제한 검증, KR/US 비용 프리셋 |
+| `src/backtest_lab/indicators.py` | 순수 `pandas`/`numpy` 지표 (`SMA`, `ATR(14)`, `RSI`, `MACD`, `Bollinger Bands`, `TA-Lib` 미사용) |
+| `src/backtest_lab/strategy.py` | `StrategyConfig` 및 시그널 생성 (`MA` 추세/교차, `RSI` 임계/구간밴드, `MACD` `cross`/`trend`/`hist_pos`, `BB`, 지표매도 ON/OFF, 지수 필터 `^KS11 > MA20`, 부분익절·트레일링 바닥선·만기·물타기·ATR 배수 설정) |
+| `src/backtest_lab/engine.py` | Next-Open 체결 시뮬레이터, 정수 주수 기본, 부분익절(50%)+트레일링 전환·바닥선, 만기(`max_hold_days`), 2차 물타기, ATR 동적 손절/익절, 구간 슬라이스(`eval_start`/`eval_end`), `grid_search`(`max_combinations` 상한 및 상위 N개 시계열 보관) |
+| `src/backtest_lab/metrics.py` | 수익률, CAGR, MDD, 샤프비율, 승률, PF, `position_id` 단위 포지션 집계, `Exposure %`, 평균 현금 유휴비율, 평균 보유일수, `Buy & Hold` 벤치마크 |
+| `src/backtest_lab/report.py` | Plotly HTML 차트 리포트, 단일 티커 `_summary.md`/`_summary.json`, 콘솔 요약표, `HANDOFF_PROMPT` |
+| `src/backtest_lab/experiment.py` | 멀티티커·구간분리(`--experiment`) 배치 실행기, 종목 평균·구간별 비교표 및 통합 `_summary.md`/`_summary.json` 생성 |
+| `src/backtest_lab/cli.py` / `__main__.py` | `python -m backtest_lab` CLI (`--config`, `--experiment`, CLI 인자 오버라이드) |
+| `configs/` | `kr_sample.json`, `us_sample.json`, `kr_v02_experiment.json`, `us_v02_experiment.json` |
+| `tests/` | 오프라인 단위 테스트 28개 (`conftest.py` 외 7개 파일 — `yfinance` 미호출·결정론적 검증) |
+| `Dockerfile` / `docker-compose.yml` | ARM64(`linux/arm64`) non-root 컨테이너 및 `mem_limit: 512m` / `cpus: 1.0` 격리 |
+| `.github/workflows/ci.yml` | GitHub Actions CI (`main` push/PR마다 Python 3.10·3.11에서 `ruff` + `pytest` 실행) |
+
+## 4. 핵심 시뮬레이션 규칙 & 주의사항 (Known Quirks)
+- **Next-Open & 정수 주수**: 종가 시그널은 다음 거래일 시가(`Next Open`)로 체결하며, 기본 `allow_fractional=False`(1주 매수 자금 부족 시 `skipped_buys` 증가).
+- **보수적 일중 청산 우선순위**: 같은 봉에서 손절/트레일링과 물타기/익절이 동시에 닿으면 **항상 손절 우선**이며, 트레일링 스탑은 당일 고점(`High`) 갱신 전에 판정함.
+- **ATR 룩어헤드 방지**: `ATR(14)`은 진입 전봉(`shift(1)`) 값을 진입 시점 고정해 손절/익절/트레일링 배수에 사용.
+- **부분익절 & 트레일링**: `partial_tp_pct`(예: `+6%`) 도달 시 50% 부분 매도 후 잔량 트레일링 활성화(1주만 보유 시 매도 없이 트레일링만 전환). 트레일링 활성화 중에는 `max_hold_days` 만기를 보류하며 평단 바닥선(`trailing_floor_pct`)을 병행 가능.
+- **2차 물타기 & 포지션 집계**: 물타기 체결 후 SL/TP/바닥선은 **평균단가(평단)** 기준 적용. `metrics.py`는 `position_id` 단위로 부분익절+잔량청산을 **1건**의 왕복 포지션으로 집계함.
+- **구간 분리(`eval_start`/`eval_end`)**: `fetch_start`(워밍업) 포함 전체 시계열에서 지표를 먼저 계산한 뒤 평가 구간만 슬라이스함(구간 간 포지션 이월 없음).
+- **기존 테스트 호환성**: `tests/test_engine.py`의 2인자 `generate_signals` monkeypatch 호환을 위해 `engine.py`에서 `benchmark_df is None`일 때 2인자 호출을 유지함.
+- **Python 3.10 호환**: 호스트는 3.10, Docker/CI는 3.10·3.11이므로 3.11 전용 문법(`datetime.UTC`, `StrEnum`, `Self` 등) 사용 금지.
+- **실행 환경 참고**: 표준 샌드박스에서는 `~/.ssh`와 `/var/run/docker.sock`가 숨겨지고 외부 네트워크가 차단됨(`pip install`, `git push`, `yfinance` 조회 시에만 단일 명령으로 네트워크 허용 필요). `/tmp`는 호스트 `/dev/sda1`과 공유됨.
+
+## 5. 현재 상태 & 최근 실험 (2026-12-18 기준)
+- `v0.1.0` MVP(`b8c1178`) → `v0.2.0` 엔진 확장(`8154d61`, `pytest` 28 passed, `ruff` 통과) → `AGENTS.md` 복사 규칙 추가(`ad57aa5`).
+- 최근 완료 실험: US(`U1/U2/U3`, 6종목) · KR(`K1/K2`, 7종목, `^KS11` 필터), `2022~2026` 전체 + `2022~2023` / `2024~2026` 분리.
+- 생성된 최신 요약: `reports/us_v02_experiment_20261218_114601_summary.md`, `reports/kr_v02_experiment_20261218_114618_summary.md` (`.md` 2건 `/tmp/bt_inbox/` 복사 완료).
+- **다음 과제 후보 (`v0.3`)**: 실전 봇 컨텍스트에서 `/tmp/bt_inbox/` 분석 후 전달된 후속 가설 검증, Walk-Forward 검증, `USDKRW=X` 환율 반영 원화 환산 성과, 지수 벤치마크(`SPY`, `^KS11`) 비교.
+
+## 6. 사용자 협업 원칙
 - **무조건 긍정 금지**: 요청을 그대로 따르기 전에 리스크·비용·대안·트레이드오프를 먼저 판단해 솔직하게 설명하고 진행할 것.
 - **최소 테스트 후 보고**: 코드 수정 시 반드시 `pytest` 등 테스트 통과 확인 후 결과를 사실대로 보고할 것.
 - **로컬 Git 커밋 및 원격 푸시**: 작업 단위가 완료되고 테스트가 확인되면 별도 지시 없이도 로컬 `git commit` 후 `git push origin main`까지 정리한다(커밋 메시지는 한국어로 작성, 커밋·푸시 전 `.env` 등 민감 파일 미포함 확인).
