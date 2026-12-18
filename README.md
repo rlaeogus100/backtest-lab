@@ -32,6 +32,10 @@ python3 -m venv .venv
 
 # KR 샘플 프리셋 실행 (069500.KS, 100만원)
 .venv/bin/python -m backtest_lab --config configs/kr_sample.json
+
+# v0.2 멀티티커·구간분리 실험 실행 (US / KR)
+.venv/bin/python -m backtest_lab --experiment configs/us_v02_experiment.json
+.venv/bin/python -m backtest_lab --experiment configs/kr_v02_experiment.json
 ```
 
 ### CLI 직접 인자 예시

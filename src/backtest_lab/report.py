@@ -429,6 +429,9 @@ def generate_html_report(
             f"<td>{m.win_rate_pct:.1f}%</td>"
             f"<td>{m.num_trades}</td>"
             f"<td>{html.escape(_fmt_pf(m.profit_factor))}</td>"
+            f"<td>{m.exposure_pct:.1f}%</td>"
+            f"<td>{m.avg_cash_ratio_pct:.1f}%</td>"
+            f"<td>{m.avg_bars_held:.1f}일</td>"
             f"<td>{m.skipped_buys}</td>"
             f"<td class='warn-cell'>{html.escape(warn_txt)}</td>"
             "</tr>"
@@ -474,7 +477,7 @@ def generate_html_report(
     th, td {{ padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; }}
     th:nth-child(1), td:nth-child(1),
     th:nth-child(2), td:nth-child(2),
-    th:nth-child(11), td:nth-child(11) {{ text-align: left; }}
+    th:nth-child(14), td:nth-child(14) {{ text-align: left; }}
     th {{ background: #f1f5f9; font-weight: 600; white-space: nowrap; }}
     .best-row {{ background: #eff6ff; font-weight: 600; }}
     .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }}
@@ -535,7 +538,8 @@ def generate_html_report(
           <tr>
             <th>#</th><th>전략 / 파라미터</th><th>총수익률</th><th>CAGR</th>
             <th>MDD</th><th>샤프</th><th>승률</th><th>거래수</th>
-            <th>PF</th><th>자본스킵</th><th>경고</th>
+            <th>PF</th><th>노출%</th><th>현금%</th><th>보유일</th>
+            <th>자본스킵</th><th>경고</th>
           </tr>
         </thead>
         <tbody>
@@ -640,8 +644,9 @@ def generate_summary_files(
         "",
         f"## 3. 상위 전략 비교 (총 {len(results)}개 중 상위 {min(top_n, len(results))}개)",
         "",
-        "| 순위 | 전략 / 파라미터 | 총수익률 | MDD | 샤프 | 승률 | 거래수 | PF | 스킵 | 경고 |",
-        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        "| 순위 | 전략 / 파라미터 | 총수익률 | MDD | 샤프 | 승률 | 거래수 | PF | "
+        "Exposure % | 현금유휴% | 평균보유일 | 스킵 | 경고 |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for idx, res in enumerate(results[:top_n]):
         m = res.metrics
@@ -649,7 +654,9 @@ def generate_summary_files(
         md_lines.append(
             f"| {idx + 1} | `{res.strategy.label}` | {m.total_return_pct:+.2f}% | "
             f"-{m.mdd_pct:.2f}% | {m.sharpe_ratio:.2f} | {m.win_rate_pct:.1f}% | "
-            f"{m.num_trades} | {_fmt_pf(m.profit_factor)} | {m.skipped_buys} | {warn_str} |"
+            f"{m.num_trades} | {_fmt_pf(m.profit_factor)} | {m.exposure_pct:.1f}% | "
+            f"{m.avg_cash_ratio_pct:.1f}% | {m.avg_bars_held:.1f}일 | "
+            f"{m.skipped_buys} | {warn_str} |"
         )
 
     md_lines.extend(
@@ -694,8 +701,8 @@ def format_console_table(
         f"(MDD -{bh_metrics.mdd_pct:.2f}%, Sharpe {bh_metrics.sharpe_ratio:.2f})",
         "-" * 100,
         f"{'Rank':<4} {'Return':>9} {'MDD':>8} {'Sharpe':>7} {'WinRate':>8} "
-        f"{'Trades':>6} {'Skip':>5}  Strategy",
-        "-" * 100,
+        f"{'Trades':>6} {'Exp%':>6} {'Hold':>5} {'Skip':>5}  Strategy",
+        "-" * 114,
     ]
     for idx, res in enumerate(results[:top_n]):
         m = res.metrics
@@ -703,7 +710,8 @@ def format_console_table(
         lines.append(
             f"{idx + 1:<4} {m.total_return_pct:>+8.2f}% {-m.mdd_pct:>7.2f}% "
             f"{m.sharpe_ratio:>7.2f} {m.win_rate_pct:>7.1f}% "
-            f"{m.num_trades:>6} {m.skipped_buys:>5}  {res.strategy.label}{warn_mark}"
+            f"{m.num_trades:>6} {m.exposure_pct:>5.1f}% {m.avg_bars_held:>4.1f}d "
+            f"{m.skipped_buys:>5}  {res.strategy.label}{warn_mark}"
         )
-    lines.append("-" * 100)
+    lines.append("-" * 114)
     return "\n".join(lines)

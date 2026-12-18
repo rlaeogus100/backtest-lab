@@ -19,6 +19,12 @@ from backtest_lab.data import (
     infer_market,
 )
 from backtest_lab.engine import ExecutionConfig, grid_search
+from backtest_lab.experiment import (
+    format_experiment_console_summary,
+    load_experiment_suite,
+    run_experiment_suite,
+    write_experiment_reports,
+)
 from backtest_lab.report import (
     format_console_table,
     generate_html_report,
@@ -101,6 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Stateless public market data backtester & strategy lab (KR/US).",
     )
     parser.add_argument("--config", type=Path, help="Path to JSON configuration file.")
+    parser.add_argument(
+        "--experiment",
+        type=Path,
+        help="Path to multi-ticker / multi-period experiment suite JSON file.",
+    )
     parser.add_argument("--ticker", type=str, help="Ticker symbol (e.g. 069500.KS, QQQM).")
     parser.add_argument("--market", choices=["kr", "us"], help="Market preset (kr or us).")
     parser.add_argument("--start", type=str, help="Start date (YYYY-MM-DD).")
@@ -262,6 +273,28 @@ def main(argv: list[str] | None = None, provider: MarketDataProvider | None = No
     """Run the backtest-lab CLI workflow."""
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.experiment is not None:
+        try:
+            suite = load_experiment_suite(args.experiment)
+            suite_result = run_experiment_suite(suite, provider=provider)
+            if args.output is not None:
+                out_dir = args.output.parent
+                stem = args.output.stem
+            else:
+                out_dir = Path("reports")
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                base_stem = suite.output_stem or f"exp_{suite.market}"
+                stem = f"{base_stem}_{stamp}"
+            md_path, json_path = write_experiment_reports(suite_result, out_dir, stem)
+        except (ValueError, RuntimeError, json.JSONDecodeError, KeyError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+        print(format_experiment_console_summary(suite_result))
+        print(f"\nAI summary  : {md_path} (includes ready-to-paste handoff prompt)")
+        print(f"JSON summary: {json_path}")
+        return 0
 
     try:
         ticker, start, end, interval, execution, grid, sort_by, output_path = _resolve_run_settings(

@@ -34,6 +34,10 @@ class PerformanceMetrics:
     final_equity: float
     skipped_buys: int
     avg_cash_ratio_pct: float
+    exposure_pct: float = 0.0
+    avg_bars_held: float = 0.0
+    partial_tp_count: int = 0
+    scale_in_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize metrics to a plain dict."""
@@ -50,6 +54,34 @@ def compute_drawdown_series(equity_curve: pd.Series) -> pd.Series:
     return drawdown.fillna(0.0)
 
 
+def _aggregate_positions(trades: Sequence[TradeLike]) -> list[tuple[float, float, int]]:
+    """Group trade legs by position_id (when > 0) so partial exits count as 1 position."""
+    grouped: dict[int, list[TradeLike]] = {}
+    standalone: list[tuple[float, float, int]] = []
+
+    for trade in trades:
+        pos_id = int(getattr(trade, "position_id", 0) or 0)
+        if pos_id > 0:
+            grouped.setdefault(pos_id, []).append(trade)
+        else:
+            bars = int(getattr(trade, "bars_held", 0) or 0)
+            standalone.append((float(trade.pnl), float(trade.return_pct), bars))
+
+    positions: list[tuple[float, float, int]] = []
+    for legs in grouped.values():
+        pos_pnl = sum(float(leg.pnl) for leg in legs)
+        total_cost_basis = sum(float(getattr(leg, "cost_basis", 0.0) or 0.0) for leg in legs)
+        if total_cost_basis > 0.0:
+            pos_ret = (pos_pnl / total_cost_basis) * 100.0
+        else:
+            pos_ret = sum(float(leg.return_pct) for leg in legs) / len(legs)
+        pos_bars = max(int(getattr(leg, "bars_held", 0) or 0) for leg in legs)
+        positions.append((pos_pnl, pos_ret, pos_bars))
+
+    positions.extend(standalone)
+    return positions
+
+
 def compute_metrics(
     equity_curve: pd.Series,
     trades: Sequence[TradeLike],
@@ -58,8 +90,11 @@ def compute_metrics(
     periods_per_year: int = 252,
     skipped_buys: int = 0,
     avg_cash_ratio_pct: float = 0.0,
+    partial_tp_count: int = 0,
+    scale_in_count: int = 0,
 ) -> PerformanceMetrics:
-    """Compute return, drawdown, Sharpe ratio, and trade statistics."""
+    """Compute return, drawdown, Sharpe ratio, exposure, and trade statistics."""
+    exposure_pct = max(0.0, 100.0 - float(avg_cash_ratio_pct))
     if equity_curve.empty or initial_capital <= 0:
         return PerformanceMetrics(
             total_return_pct=0.0,
@@ -74,7 +109,11 @@ def compute_metrics(
             avg_trade_return_pct=0.0,
             final_equity=float(initial_capital),
             skipped_buys=skipped_buys,
-            avg_cash_ratio_pct=avg_cash_ratio_pct,
+            avg_cash_ratio_pct=float(avg_cash_ratio_pct),
+            exposure_pct=exposure_pct,
+            avg_bars_held=0.0,
+            partial_tp_count=partial_tp_count,
+            scale_in_count=scale_in_count,
         )
 
     final_equity = float(equity_curve.iloc[-1])
@@ -108,16 +147,19 @@ def compute_metrics(
             excess = float(returns.mean()) - daily_rf
             sharpe_ratio = (excess / std) * float(np.sqrt(periods_per_year))
 
-    num_trades = len(trades)
+    positions = _aggregate_positions(trades)
+    num_trades = len(positions)
     if num_trades == 0:
         winning_trades = 0
         losing_trades = 0
         win_rate_pct = 0.0
         profit_factor: float | None = 0.0
         avg_trade_return_pct = 0.0
+        avg_bars_held = 0.0
     else:
-        pnls = [float(t.pnl) for t in trades]
-        rets = [float(t.return_pct) for t in trades]
+        pnls = [p[0] for p in positions]
+        rets = [p[1] for p in positions]
+        bars_list = [p[2] for p in positions]
         winning_trades = sum(1 for p in pnls if p > 0.0)
         losing_trades = sum(1 for p in pnls if p < 0.0)
         win_rate_pct = (winning_trades / num_trades) * 100.0
@@ -130,6 +172,7 @@ def compute_metrics(
         else:
             profit_factor = gross_profit / gross_loss
         avg_trade_return_pct = sum(rets) / num_trades
+        avg_bars_held = sum(bars_list) / num_trades
 
     return PerformanceMetrics(
         total_return_pct=float(total_return_pct),
@@ -145,6 +188,10 @@ def compute_metrics(
         final_equity=final_equity,
         skipped_buys=skipped_buys,
         avg_cash_ratio_pct=float(avg_cash_ratio_pct),
+        exposure_pct=exposure_pct,
+        avg_bars_held=float(avg_bars_held),
+        partial_tp_count=partial_tp_count,
+        scale_in_count=scale_in_count,
     )
 
 
