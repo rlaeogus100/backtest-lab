@@ -268,6 +268,8 @@ def run_backtest(
             stop_candidates: list[tuple[float, str]] = []
             if strategy.sl_atr_mult is not None and entry_atr > 0.0:
                 sl_lvl = avg_entry_price - entry_atr * strategy.sl_atr_mult
+                if strategy.sl_max_loss_pct is not None:
+                    sl_lvl = max(sl_lvl, avg_entry_price * (1.0 - strategy.sl_max_loss_pct))
                 if sl_lvl > 0.0:
                     stop_candidates.append((sl_lvl, "stop_loss"))
             elif strategy.stop_loss_pct is not None:

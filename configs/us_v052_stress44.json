@@ -1,0 +1,152 @@
+{
+  "name": "US v0.5.2 실전 44종목 최종 스트레스 테스트 (V2_3단기어 + P4, SL 캡 & $800 시드)",
+  "market": "us",
+  "output_stem": "us_v052_stress44",
+  "ai_notes": [
+    "[읽기 규칙] 이 리포트는 /tmp/bt_inbox/ 에 전달된 읽기 전용 요약입니다. /server_data/backtest-lab 폴더를 직접 열지 말고, 바로 실전 코드·설정을 수정하지도 마세요.",
+    "[시뮬레이션 전제] 2022-01-03~2026-11-30 일봉 단일 시세 조회(auto_adjust=True, Next-Open 체결), 정수 주수, 전일 종가 기준 20일 모멘텀 상위 우선(0주 스킵 시 슬롯 미점유), 갭 하락 시 SL/트레일링 모두 시가(Open) 체결(SL 캡보다 손실이 커질 수 있음), 수수료 0.090% + 슬리피지 0.050% 적용.",
+    "[전략 공통] V2_3단기어(QQQM>MA50: 3슬롯, MA20<QQQM<=MA50: 정찰병 1슬롯, QQQM<=MA20: 0슬롯) + P4_하이브리드_ATR(Close>MA20 & MACD>Signal, SL=1.5*ATR14, +6% 50% 부분익절 후 1.0*ATR14 트레일링, 부분익절 전 Close<MA20 청산, ATR14%<=6%, 물타기 OFF, 7일 만기 OFF, 바닥선 OFF) 고정.",
+    "[주의 사항] QQQM은 44종목 공격 유니버스와 레짐 벤치마크에 동시에 포함되며, SPY/QQQ B&H 기준선은 $1,500 기준으로 산출됩니다. $800/2슬롯은 슬롯당 약 $400 예산이므로 고가 종목(MSFT/ORCL/QQQ/SPY/COST류)에서 0주 스킵이 크게 늘 수 있습니다. 44종목 동일가중 B&H는 소수점 이론치입니다.",
+    "[분석 요청] (1) SL 하한 캡 3종(무캡 1.5*ATR 최대 -9% vs -7% 캡 vs -5% 캡)의 수익률/MDD/샤프/칼마/총비용 트레이드오프, (2) 현재 시드 $800(2슬롯) vs $1,500(3슬롯)의 0주 스킵·수익률·위험조정성과 차이, (3) 44종목 확장 시 15종목(v0.5.1) 대비 성과 희석 여부와 상위/하위 손익 5종목 기준 유니버스 정예화 후보를 제안해 주세요."
+  ],
+  "regime_benchmark_ticker": "QQQM",
+  "include_equal_weight_bh": true,
+  "benchmarks": [
+    {"label": "SPY B&H (정수)", "ticker": "SPY", "allow_fractional": false},
+    {"label": "QQQM B&H (정수)", "ticker": "QQQM", "allow_fractional": false}
+  ],
+  "tickers": [
+    "PLTR", "UBER", "PYPL", "MU", "NVDA", "AMD", "INTC", "BAC", "CSCO", "C",
+    "WFC", "NKE", "SBUX", "DIS", "GM", "F", "SOFI", "HOOD", "MRVL", "SHOP",
+    "DAL", "XOM", "MRK", "WMT", "GOOGL", "AMZN", "AAPL", "QCOM", "ORCL", "CVX",
+    "JPM", "TSLA", "MSFT", "XLF", "XLE", "XLK", "QQQM", "SOXX", "IWM", "SLV",
+    "GLD", "ARKK", "QQQ", "SPY"
+  ],
+  "fetch_start": "2021-09-01",
+  "fetch_end": "2026-12-01",
+  "interval": "1d",
+  "execution": {
+    "initial_capital": 1500,
+    "currency": "USD",
+    "max_slots": 3,
+    "momentum_period": 20,
+    "commission_pct": 0.0009,
+    "sell_tax_pct": 0.0,
+    "slippage_pct": 0.0005,
+    "allow_fractional": false,
+    "risk_free_rate": 0.0
+  },
+  "periods": [
+    {"name": "전체(2022~2026)", "start": "2022-01-03", "end": "2026-11-30"},
+    {"name": "2022(하락장)", "start": "2022-01-03", "end": "2022-12-30"},
+    {"name": "2024~2026", "start": "2024-01-01", "end": "2026-11-30"}
+  ],
+  "groups": [
+    {
+      "name": "44종목 스트레스 테스트 — SL 하한 캡 & $800 시드 비교",
+      "description": "V2_3단기어 + P4(ATR14%<=6%, 물타기/만기/바닥선 OFF) 고정 상태에서 SL 하한 캡 3종($1,500/3슬롯)과 $800(2슬롯) 무캡 비교",
+      "scenarios": [
+        {
+          "name": "V2_P4_SL무캡_1500_3슬롯",
+          "initial_capital": 1500,
+          "max_slots": 3,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "sl_max_loss_pct": null,
+          "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "scale_in_enabled": false,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "three_gear",
+            "regime_short_ma": 20,
+            "regime_long_ma": 50,
+            "mid_gear_slots": 1
+          }
+        },
+        {
+          "name": "V2_P4_SL캡7%_1500_3슬롯",
+          "initial_capital": 1500,
+          "max_slots": 3,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "sl_max_loss_pct": 0.07,
+          "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "scale_in_enabled": false,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "three_gear",
+            "regime_short_ma": 20,
+            "regime_long_ma": 50,
+            "mid_gear_slots": 1
+          }
+        },
+        {
+          "name": "V2_P4_SL캡5%_1500_3슬롯",
+          "initial_capital": 1500,
+          "max_slots": 3,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "sl_max_loss_pct": 0.05,
+          "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "scale_in_enabled": false,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "three_gear",
+            "regime_short_ma": 20,
+            "regime_long_ma": 50,
+            "mid_gear_slots": 1
+          }
+        },
+        {
+          "name": "V2_P4_SL무캡_800_2슬롯",
+          "initial_capital": 800,
+          "max_slots": 2,
+          "use_ma": true, "ma_fast": 5, "ma_slow": 20, "ma_mode": "close_above",
+          "use_rsi": false,
+          "use_macd": true, "macd_fast": 12, "macd_slow": 26, "macd_signal": 9, "macd_mode": "trend",
+          "macd_exit_enabled": false,
+          "entry_mode": "all", "exit_mode": "any",
+          "use_indicator_exit": true, "indicator_exit_only_before_partial": true,
+          "atr_period": 14, "max_atr_pct": 0.06, "sl_atr_mult": 1.5, "sl_max_loss_pct": null,
+          "ts_atr_mult": 1.0,
+          "stop_loss_pct": null, "take_profit_pct": null, "trailing_stop_pct": null,
+          "partial_tp_pct": 0.06, "partial_tp_ratio": 0.5,
+          "trailing_floor_pct": null, "trailing_activate_on_partial": true,
+          "max_hold_days": null,
+          "scale_in_enabled": false,
+          "use_benchmark_filter": false, "benchmark_ma_period": 50,
+          "overlay": {
+            "mode": "three_gear",
+            "regime_short_ma": 20,
+            "regime_long_ma": 50,
+            "mid_gear_slots": 1
+          }
+        }
+      ]
+    }
+  ]
+}

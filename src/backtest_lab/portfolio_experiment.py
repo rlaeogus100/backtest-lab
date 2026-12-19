@@ -23,11 +23,12 @@ from backtest_lab.strategy import StrategyConfig
 
 @dataclass(frozen=True)
 class PortfolioScenario:
-    """Single portfolio scenario with optional max_slots and regime overlay."""
+    """Single portfolio scenario with optional max_slots, initial_capital, and regime overlay."""
 
     name: str
     strategy: StrategyConfig
     max_slots: int | None = None
+    initial_capital: float | None = None
     overlay: RegimeOverlayConfig | None = None
 
 
@@ -125,6 +126,9 @@ def load_portfolio_suite(path: Path) -> PortfolioSuiteConfig:
         for sc in grp.get("scenarios", []):
             sc_copy = dict(sc)
             max_slots_override = sc_copy.pop("max_slots", None)
+            capital_override = sc_copy.pop("initial_capital", None)
+            if capital_override is not None and float(capital_override) <= 0.0:
+                raise ValueError("Scenario initial_capital must be > 0.")
             ov_raw = sc_copy.pop("overlay", None)
             overlay_cfg: RegimeOverlayConfig | None = None
             if ov_raw is not None:
@@ -140,6 +144,9 @@ def load_portfolio_suite(path: Path) -> PortfolioSuiteConfig:
                     name=strat.label,
                     strategy=strat,
                     max_slots=int(max_slots_override) if max_slots_override is not None else None,
+                    initial_capital=(
+                        float(capital_override) if capital_override is not None else None
+                    ),
                     overlay=overlay_cfg,
                 )
             )
@@ -272,9 +279,14 @@ def run_portfolio_suite(
         for period in suite.periods:
             scenario_rows: list[dict[str, Any]] = []
             for scenario in group.scenarios:
+                exec_overrides: dict[str, Any] = {}
+                if scenario.max_slots is not None:
+                    exec_overrides["max_slots"] = scenario.max_slots
+                if scenario.initial_capital is not None:
+                    exec_overrides["initial_capital"] = scenario.initial_capital
                 run_exec = (
-                    replace(suite.execution, max_slots=scenario.max_slots)
-                    if scenario.max_slots is not None
+                    replace(suite.execution, **exec_overrides)
+                    if exec_overrides
                     else suite.execution
                 )
                 ov_map = (
@@ -297,6 +309,7 @@ def run_portfolio_suite(
                     {
                         "name": scenario.name,
                         "max_slots": run_exec.max_slots,
+                        "initial_capital": run_exec.initial_capital,
                         "config": scenario.strategy.to_dict(),
                         "overlay": scenario.overlay.to_dict() if scenario.overlay else None,
                         "metrics": res.metrics.to_dict(),
@@ -422,18 +435,38 @@ def write_portfolio_reports(
                     f"총비용 {_fmt_cost(bm_m['total_cost_amount'], currency)} | "
                     f"스킵 {bm_m['skipped_buys']}회"
                 )
-            lines.extend(
-                [
-                    "",
-                    "| 전략 | 슬롯 | 수익률 | CAGR | MDD | 샤프 | 칼마 | 승률 | PF | 거래수 | "
-                    "Exposure % | 현금유휴% | 평균보유일 | 최대연손 | 총비용 | 스킵(0주) |",
-                    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-                ]
-            )
+            cap_values = {
+                float(sc.get("initial_capital", ex["initial_capital"]))
+                for sc in p_block["scenarios"]
+            }
+            show_cap_col = len(cap_values) > 1
+            if show_cap_col:
+                lines.extend(
+                    [
+                        "",
+                        "| 전략 | 자본 | 슬롯 | 수익률 | CAGR | MDD | 샤프 | 칼마 | 승률 | PF | "
+                        "거래수 | Exposure % | 현금유휴% | 평균보유일 | 최대연손 | 총비용 | "
+                        "스킵(0주) |",
+                        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+                        "---:|---:|---:|",
+                    ]
+                )
+            else:
+                lines.extend(
+                    [
+                        "",
+                        "| 전략 | 슬롯 | 수익률 | CAGR | MDD | 샤프 | 칼마 | 승률 | PF | 거래수 | "
+                        "Exposure % | 현금유휴% | 평균보유일 | 최대연손 | 총비용 | 스킵(0주) |",
+                        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+                        "---:|---:|",
+                    ]
+                )
             for sc in p_block["scenarios"]:
                 m = sc["metrics"]
+                cap_val = float(sc.get("initial_capital", ex["initial_capital"]))
+                cap_cell = f" {_fmt_currency(cap_val, currency)} |" if show_cap_col else ""
                 lines.append(
-                    f"| `{sc['name']}` | {sc['max_slots']} | "
+                    f"| `{sc['name']}` |{cap_cell} {sc['max_slots']} | "
                     f"{m['total_return_pct']:+.2f}% | {m['cagr_pct']:+.2f}% | "
                     f"-{m['mdd_pct']:.2f}% | {m['sharpe_ratio']:.2f} | "
                     f"{_fmt_ratio(m['calmar_ratio'])} | {m['win_rate_pct']:.1f}% | "
@@ -501,6 +534,57 @@ def write_portfolio_reports(
             lines.extend(
                 [
                     "",
+                    f"#### 종목별 손익 상위 5 / 하위 5 & 스킵 요약 ({p['name']})",
+                    "",
+                    "| 전략 | 상위 손익 5종목 | 하위 손익 5종목 | 총 스킵 (주요 티커) |",
+                    "|---|---|---|---|",
+                ]
+            )
+            for sc in p_block["scenarios"]:
+                m = sc["metrics"]
+                active_items = [
+                    (
+                        t,
+                        float(sc["pnl_by_ticker"].get(t, 0.0)),
+                        int(sc["trades_by_ticker"].get(t, 0)),
+                    )
+                    for t in sc["trades_by_ticker"]
+                    if int(sc["trades_by_ticker"].get(t, 0)) > 0
+                    or abs(float(sc["pnl_by_ticker"].get(t, 0.0))) > 1e-9
+                ]
+                top5 = sorted(active_items, key=lambda x: (-x[1], x[0]))[:5]
+                bot5 = sorted(active_items, key=lambda x: (x[1], x[0]))[:5]
+                top5_txt = (
+                    ", ".join(f"{t}({_fmt_pnl(pnl, currency)}, {cnt}건)" for t, pnl, cnt in top5)
+                    if top5
+                    else "체결 없음"
+                )
+                bot5_txt = (
+                    ", ".join(f"{t}({_fmt_pnl(pnl, currency)}, {cnt}건)" for t, pnl, cnt in bot5)
+                    if bot5
+                    else "체결 없음"
+                )
+                skip_items = sorted(
+                    (
+                        (t, int(cnt))
+                        for t, cnt in sc["skipped_by_ticker"].items()
+                        if int(cnt) > 0
+                    ),
+                    key=lambda x: (-x[1], x[0]),
+                )
+                total_skips = int(m["skipped_buys"])
+                if skip_items:
+                    shown = ", ".join(f"{t}:{cnt}" for t, cnt in skip_items[:6])
+                    extra = len(skip_items) - 6
+                    extra_txt = f" 외 {extra}종목" if extra > 0 else ""
+                    skip_summary = f"{total_skips}회 ({shown}{extra_txt})"
+                else:
+                    skip_summary = f"{total_skips}회 (없음)"
+                lines.append(f"| `{sc['name']}` | {top5_txt} | {bot5_txt} | {skip_summary} |")
+
+            lines.extend(
+                [
+                    "",
                     "<details>",
                     f"<summary>종목별 0주 스킵 & 거래/손익 상세 "
                     f"({grp['name']} · {p['name']})</summary>",
@@ -510,14 +594,25 @@ def write_portfolio_reports(
                 ]
             )
             for sc in p_block["scenarios"]:
-                skips = [
-                    f"{t}:{cnt}" for t, cnt in sc["skipped_by_ticker"].items() if int(cnt) > 0
-                ]
-                skip_txt = ", ".join(skips) if skips else "없음"
+                skips = sorted(
+                    (
+                        (t, int(cnt))
+                        for t, cnt in sc["skipped_by_ticker"].items()
+                        if int(cnt) > 0
+                    ),
+                    key=lambda x: (-x[1], x[0]),
+                )
+                skip_txt = ", ".join(f"{t}:{cnt}" for t, cnt in skips) if skips else "없음"
+                active_sorted = sorted(
+                    (
+                        (t, int(sc["trades_by_ticker"][t]), float(sc["pnl_by_ticker"][t]))
+                        for t in sc["trades_by_ticker"]
+                        if sc["trades_by_ticker"].get(t, 0) > 0
+                    ),
+                    key=lambda x: (-x[2], x[0]),
+                )
                 active_tickers = [
-                    f"{t}({sc['trades_by_ticker'][t]}건, {sc['pnl_by_ticker'][t]:+.1f})"
-                    for t in sc["trades_by_ticker"]
-                    if sc["trades_by_ticker"].get(t, 0) > 0
+                    f"{t}({cnt}건, {pnl:+.1f})" for t, cnt, pnl in active_sorted
                 ]
                 act_txt = ", ".join(active_tickers) if active_tickers else "체결 없음"
                 lines.append(f"| `{sc['name']}` | {skip_txt} | {act_txt} |")

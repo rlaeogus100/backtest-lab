@@ -63,6 +63,7 @@ class StrategyConfig:
     atr_period: int = 14
     max_atr_pct: float | None = None
     sl_atr_mult: float | None = None
+    sl_max_loss_pct: float | None = None
     tp_atr_mult: float | None = None
     ts_atr_mult: float | None = None
 
@@ -123,6 +124,8 @@ class StrategyConfig:
             val = getattr(self, mult_name)
             if val is not None and val <= 0.0:
                 raise ValueError(f"{mult_name} must be > 0.")
+        if self.sl_max_loss_pct is not None and not (0.0 < self.sl_max_loss_pct < 1.0):
+            raise ValueError("sl_max_loss_pct must be between 0 and 1 (exclusive).")
         if self.partial_tp_pct is not None and self.partial_tp_pct <= 0.0:
             raise ValueError("partial_tp_pct must be > 0.")
         if not (0.0 < self.partial_tp_ratio < 1.0):

@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from backtest_lab.data import MarketData
+from backtest_lab.engine import ExecutionConfig, run_backtest
 from backtest_lab.portfolio import (
     PortfolioExecutionConfig,
     RegimeOverlayConfig,
@@ -427,3 +428,139 @@ def test_v5_three_gear_fear_combo() -> None:
             off_down, bad_strat, exec_cfg, benchmark_df=bm_fear, overlay=overlay,
             overlay_data_map={"QQQM": bm_fear},
         )
+
+
+def test_sl_max_loss_pct_cap_portfolio_and_engine() -> None:
+    for bad in (0.0, 1.0, -0.05):
+        with pytest.raises(ValueError, match="sl_max_loss_pct"):
+            StrategyConfig(
+                use_ma=True,
+                ma_fast=2,
+                ma_slow=4,
+                use_rsi=False,
+                use_macd=False,
+                sl_atr_mult=1.5,
+                sl_max_loss_pct=bad,
+            )
+
+    # Create high-volatility bars so ATR(14) ≈ 6.0 -> 1.5 * ATR = 9.0 (9% below 100).
+    # Entry happens on bar 15 open=100.0; bar 15 low=94.5 breaches -5% cap (95.0)
+    # but stays above uncapped -9% stop (91.0).
+    closes = [100.0] * 14 + [100.5, 98.0, 99.0]
+    opens = [100.0] * 15 + [100.0, 98.0]
+    highs = [103.0] * 15 + [100.5, 99.5]
+    lows = [97.0] * 15 + [94.5, 97.5]
+    df = _make_ohlcv(closes, opens=opens, highs=highs, lows=lows)
+
+    base_kwargs = {
+        "use_ma": True,
+        "ma_fast": 2,
+        "ma_slow": 4,
+        "ma_mode": "close_above",
+        "use_rsi": False,
+        "use_macd": False,
+        "use_indicator_exit": False,
+        "atr_period": 14,
+        "sl_atr_mult": 1.5,
+        "stop_loss_pct": None,
+        "take_profit_pct": None,
+        "trailing_stop_pct": None,
+    }
+    strat_uncap = StrategyConfig(**base_kwargs, sl_max_loss_pct=None)
+    strat_cap5 = StrategyConfig(**base_kwargs, sl_max_loss_pct=0.05)
+
+    p_exec = PortfolioExecutionConfig(
+        initial_capital=1000.0,
+        max_slots=1,
+        commission_pct=0.0,
+        sell_tax_pct=0.0,
+        slippage_pct=0.0,
+    )
+    res_p_uncap = run_portfolio_backtest(
+        {"AAA": df}, strat_uncap, p_exec, eval_start=df.index[14].strftime("%Y-%m-%d")
+    )
+    res_p_cap5 = run_portfolio_backtest(
+        {"AAA": df}, strat_cap5, p_exec, eval_start=df.index[14].strftime("%Y-%m-%d")
+    )
+    assert res_p_uncap.trades[0].exit_reason == "end_of_data"
+    assert res_p_cap5.trades[0].exit_reason == "stop_loss"
+    assert res_p_cap5.trades[0].exit_price == pytest.approx(95.0, abs=1e-6)
+
+    e_exec = ExecutionConfig(
+        initial_capital=1000.0,
+        commission_pct=0.0,
+        sell_tax_pct=0.0,
+        slippage_pct=0.0,
+    )
+    res_e_uncap = run_backtest(
+        df, strat_uncap, e_exec, eval_start=df.index[14].strftime("%Y-%m-%d")
+    )
+    res_e_cap5 = run_backtest(
+        df, strat_cap5, e_exec, eval_start=df.index[14].strftime("%Y-%m-%d")
+    )
+    assert res_e_uncap.trades[0].exit_reason == "end_of_data"
+    assert res_e_cap5.trades[0].exit_reason == "stop_loss"
+    assert res_e_cap5.trades[0].exit_price == pytest.approx(95.0, abs=1e-6)
+
+    # Tighter ATR stop (ATR ≈ 2.0 -> 1.5*ATR = 3.0%) stays tighter than 7% cap (97.0 > 93.0).
+    highs_tight = [101.0] * 15 + [100.5, 99.5]
+    lows_tight = [99.0] * 15 + [96.5, 97.5]
+    df_tight = _make_ohlcv(closes, opens=opens, highs=highs_tight, lows=lows_tight)
+    strat_cap7 = StrategyConfig(**base_kwargs, sl_max_loss_pct=0.07)
+    res_p_cap7 = run_portfolio_backtest(
+        {"AAA": df_tight}, strat_cap7, p_exec, eval_start=df_tight.index[14].strftime("%Y-%m-%d")
+    )
+    assert res_p_cap7.trades[0].exit_reason == "stop_loss"
+    assert res_p_cap7.trades[0].exit_price == pytest.approx(97.0, abs=0.2)
+
+
+def test_v052_stress44_config_and_report_features(tmp_path: Path) -> None:
+    cfg_path = Path("configs/us_v052_stress44.json")
+    suite = load_portfolio_suite(cfg_path)
+    assert len(suite.tickers) == 44
+    assert len(set(suite.tickers)) == 44
+    assert len(suite.periods) == 3
+
+    scenarios = suite.groups[0].scenarios
+    assert len(scenarios) == 4
+    assert [sc.initial_capital for sc in scenarios] == [1500.0, 1500.0, 1500.0, 800.0]
+    assert [sc.max_slots for sc in scenarios] == [3, 3, 3, 2]
+    assert [sc.strategy.sl_max_loss_pct for sc in scenarios] == [None, 0.07, 0.05, None]
+
+    subset = ["NVDA", "AMD", "AAPL", "MSFT", "XOM", "SOFI", "QQQM", "SPY"]
+    dates = pd.bdate_range("2021-09-01", "2024-03-29")
+
+    class FakeProvider:
+        auto_adjust = True
+
+        def fetch(self, ticker: str, start: str, end: str, interval: str = "1d") -> MarketData:
+            del start, end, interval
+            base = 50.0 + (sum(ord(ch) for ch in ticker) % 60)
+            vals = [base * (1.0 + 0.001 * i) for i in range(len(dates))]
+            df = _make_ohlcv(vals, start="2021-09-01")
+            df.index = dates
+            return MarketData(
+                ticker=ticker,
+                interval="1d",
+                df=df,
+                missing_rows_dropped=0,
+                zero_volume_rows=0,
+                start_date=dates[0].strftime("%Y-%m-%d"),
+                end_date=dates[-1].strftime("%Y-%m-%d"),
+                total_bars=len(df),
+            )
+
+    fast_suite = replace(
+        suite,
+        tickers=subset,
+        periods=[replace(suite.periods[0], start="2022-01-03", end="2023-12-29")],
+    )
+    result = run_portfolio_suite(fast_suite, provider=FakeProvider())
+    md_path, _ = write_portfolio_reports(result, tmp_path, "v052_smoke")
+    md_text = md_path.read_text(encoding="utf-8")
+
+    assert "| 전략 | 자본 | 슬롯 |" in md_text
+    assert "종목별 손익 상위 5 / 하위 5 & 스킵 요약" in md_text
+    assert "$800" in md_text
+    assert "## AI 분석 안내 (자동매매 컨텍스트용)" in md_text
+    assert HANDOFF_PROMPT in md_text
